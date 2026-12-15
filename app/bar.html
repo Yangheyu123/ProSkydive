@@ -73,7 +73,8 @@
         <nav>
           <button type="button" id="tabConnection">Connection</button
           ><button type="button" id="tabPermissions">Permissions</button
-          ><button type="button" id="tabOptions">Preferences</button>
+          ><button type="button" id="tabOptions">Preferences</button
+          ><button type="button" id="tabSpeech">Speech</button>
         </nav>
         <section id="connectionPage">
           <label for="provider">Provider</label>
@@ -258,6 +259,62 @@
               logo to move the bar. Press Esc twice to stop and hide.
             </p>
           </details>
+        </section>
+        <section id="speechPage" hidden>
+          <label class="row"
+            >Speak assistant replies (Bailian CosyVoice)<input
+              type="checkbox"
+              id="ttsEnabled"
+          /></label>
+          <label for="ttsModel">TTS Model</label>
+          <select id="ttsModel">
+            <option value="cosyvoice-v3-flash">
+              cosyvoice-v3-flash · Fastest &amp; lowest cost
+            </option>
+            <option value="cosyvoice-v3-plus">
+              cosyvoice-v3-plus · Higher quality
+            </option>
+          </select>
+          <label for="ttsVoice">Voice ID</label>
+          <input
+            id="ttsVoice"
+            type="text"
+            autocomplete="off"
+            placeholder="longanyang"
+          />
+          <label for="ttsRegion">Region</label>
+          <select id="ttsRegion">
+            <option value="cn-beijing">China (Beijing · cn-beijing)</option>
+            <option value="ap-southeast-1">Singapore (ap-southeast-1)</option>
+          </select>
+          <label for="ttsWorkspace">Workspace ID (optional)</label>
+          <input
+            id="ttsWorkspace"
+            type="text"
+            autocomplete="off"
+            placeholder="Leave empty for public DashScope endpoint"
+          />
+          <label for="ttsKey">Bailian API Key</label>
+          <input
+            id="ttsKey"
+            type="password"
+            autocomplete="off"
+            placeholder="Auto-detected from bailian CLI or DASHSCOPE_API_KEY"
+          />
+          <p id="ttsKeyHint"></p>
+          <label class="row"
+            >Stream replies while generating<input
+              type="checkbox"
+              id="ttsStream"
+          /></label>
+          <div class="row">
+            <button type="button" id="testSpeech">Test voice</button>
+            <span id="ttsTestStatus" role="status"></span>
+          </div>
+          <p>
+            Microphone is muted automatically during playback to prevent echo.
+            Press Esc or send a new command to interrupt immediately.
+          </p>
         </section>
         <p role="alert" hidden id="setupError"></p>
         <footer>

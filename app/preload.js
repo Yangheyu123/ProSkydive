@@ -6,9 +6,16 @@ contextBridge.exposeInMainWorld("sky", {
   },
   send: (name, ...args) => {
     if (
-      ["resize", "stop", "hide", "result", "audio", "command", "warm"].includes(
-        name,
-      )
+      [
+        "resize",
+        "stop",
+        "hide",
+        "result",
+        "audio",
+        "command",
+        "warm",
+        "ttsEnded",
+      ].includes(name)
     )
       ipc.send(name, ...args);
   },
@@ -29,6 +36,7 @@ contextBridge.exposeInMainWorld("sky", {
         "permissions",
         "testScreen",
         "getKey",
+        "testSpeech",
       ].includes(name)
     )
       return ipc.invoke(name, ...args);

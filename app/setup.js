@@ -129,15 +129,18 @@ function buttons() {
       ));
   $("secondary").disabled = checking;
 }
+const settingTabs = ["Connection", "Permissions", "Options", "Speech"];
 function tabs(name) {
   page = name;
-  for (const tab of ["Connection", "Permissions", "Options"]) {
+  for (const tab of settingTabs) {
     $(
       tab === "Connection"
         ? "connectionPage"
         : tab === "Permissions"
           ? "permissionPage"
-          : "optionsPage",
+          : tab === "Options"
+            ? "optionsPage"
+            : "speechPage",
     ).hidden = name !== tab;
     $("tab" + tab).setAttribute("aria-pressed", String(name === tab));
   }
@@ -146,8 +149,7 @@ function tabs(name) {
   buttons();
   if (page === "Permissions") refreshPermissions();
 }
-for (const tab of ["Connection", "Permissions", "Options"])
-  $("tab" + tab).onclick = () => tabs(tab);
+for (const tab of settingTabs) $("tab" + tab).onclick = () => tabs(tab);
 function capabilities() {
   const tiers =
     selected() === "chatgpt" && choices.find((m) => m.id === modelId())?.tiers;
@@ -534,8 +536,7 @@ async function checkAccess(names) {
   buttons();
   warning();
   $("checkAll").disabled = true;
-  for (const tab of ["Connection", "Permissions", "Options"])
-    $("tab" + tab).disabled = true;
+  for (const tab of settingTabs) $("tab" + tab).disabled = true;
   const errors = [];
   try {
     await refreshPermissions();
@@ -559,8 +560,7 @@ async function checkAccess(names) {
   } finally {
     checking = false;
     $("checkAll").disabled = false;
-    for (const tab of ["Connection", "Permissions", "Options"])
-      $("tab" + tab).disabled = false;
+    for (const tab of settingTabs) $("tab" + tab).disabled = false;
     buttons();
     await refreshPermissions();
     if (errors.length) warning(errors.join(" "));
@@ -581,6 +581,8 @@ function closeSettings() {
   $("command").hidden = false;
   $("identity").hidden = !prefs?.onboarded;
   $("key").value = "";
+  if ($("ttsKey")) $("ttsKey").value = "";
+  if ($("ttsTestStatus")) $("ttsTestStatus").textContent = "";
   input.focus();
 }
 async function openSettings(saved, reconnect = false) {
@@ -605,12 +607,49 @@ async function openSettings(saved, reconnect = false) {
   $("preferences").value = prefs.preferences;
   $("slow").checked = prefs.slow;
   $("autoListen").checked = prefs.autoListen;
+  const sp = prefs.speech || {};
+  $("ttsEnabled").checked = !!sp.enabled;
+  $("ttsModel").value = sp.model || "cosyvoice-v3-flash";
+  $("ttsVoice").value = sp.voice || "longanyang";
+  $("ttsRegion").value = sp.region || "cn-beijing";
+  $("ttsWorkspace").value = sp.workspaceId || "";
+  $("ttsStream").checked = sp.stream !== false;
+  $("ttsKey").value = "";
+  const ttsCred = sp.credentials || {};
+  $("ttsKey").disabled = !!ttsCred.env;
+  $("ttsKeyHint").textContent = ttsCred.env
+    ? "Using " + ttsCred.env + " from environment."
+    : ttsCred.saved
+      ? "Bailian API key saved securely."
+      : ttsCred.cli
+        ? "Auto-detected API key from ~/.bailian/config.json."
+        : "Enter your Bailian API key or log in with bailian CLI.";
+  $("ttsTestStatus").textContent = "";
   tabs("Connection");
   sky.send("resize", document.querySelector("main").offsetHeight + 32);
   await loadProvider(false, first || reconnect);
 }
 $("back").onclick = closeSettings;
 $("gear").onclick = () => openSettings();
+$("testSpeech").onclick = async () => {
+  $("ttsTestStatus").textContent = "Testing…";
+  $("testSpeech").disabled = true;
+  try {
+    await sky.invoke("testSpeech", {
+      enabled: true,
+      model: $("ttsModel").value,
+      voice: $("ttsVoice").value.trim() || "longanyang",
+      region: $("ttsRegion").value,
+      workspaceId: $("ttsWorkspace").value.trim(),
+      apiKey: $("ttsKey").disabled ? "" : $("ttsKey").value.trim(),
+    });
+    $("ttsTestStatus").textContent = "Playing sample…";
+  } catch (e) {
+    $("ttsTestStatus").textContent = message(e);
+  } finally {
+    $("testSpeech").disabled = false;
+  }
+};
 async function save(listen) {
   if (checking || $("save").disabled) return;
   const id = selected();
@@ -670,6 +709,15 @@ async function save(listen) {
       preferences: $("preferences").value,
       slow: $("slow").checked,
       autoListen: canSpeak() && $("autoListen").checked && (!first || start),
+      speech: {
+        enabled: $("ttsEnabled").checked,
+        model: $("ttsModel").value,
+        voice: $("ttsVoice").value.trim() || "longanyang",
+        region: $("ttsRegion").value,
+        workspaceId: $("ttsWorkspace").value.trim(),
+        stream: $("ttsStream").checked,
+        apiKey: $("ttsKey").disabled ? "" : $("ttsKey").value.trim(),
+      },
     });
     applyLanguage(prefs);
     closeSettings();
