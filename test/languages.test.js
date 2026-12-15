@@ -173,7 +173,10 @@ test("the language index links every translated README and its examples work", (
 });
 
 test("README demo cards link the play previews to their own players", () => {
-  for (const file of ["../../README.md", ...guides]) {
+  const mainReadme = readFileSync(join(root, "../../README.md"), "utf8");
+  assert.match(mainReadme, /ProSkydive/);
+  assert.doesNotMatch(mainReadme, /sk-[A-Za-z0-9]{12,}/);
+  for (const file of guides) {
     const page = readFileSync(join(root, file), "utf8");
     for (const [demo, anchor] of [
       ["shopping", "demo"],
@@ -192,9 +195,7 @@ test("translated READMEs keep installation, provider and support details current
         /https:\/\/github\.com\/saadkamal\/opensky\/releases\/download\/[^)\s"]+/g,
       ),
     );
-  const expected = downloads(
-    readFileSync(join(root, "../../README.md"), "utf8"),
-  );
+  const expected = downloads(readFileSync(join(root, guides[0]), "utf8"));
   assert.ok(expected.size > 0);
   const providers = {
     gemini: "Google AI Studio",

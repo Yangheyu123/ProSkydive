@@ -5,31 +5,31 @@ const names = {
   routerlive: "OpenRouter",
   openrouter: "OpenRouter",
   vercel: "Vercel AI Gateway",
-  custom: "OpenAI-compatible API",
+  custom: "OpenAI 兼容 API",
   ollama: "Ollama",
   studio: "MonstarX Studio",
-  minicpm: "Local live",
+  minicpm: "本地实时",
 };
 const descriptions = {
   chatgpt:
-    "Uses your Codex sign-in and ChatGPT plan limits. Selected screen images and voice clips go to ChatGPT.",
-  api: "OpenAI bills Realtime separately from ChatGPT. While listening, audio streams to OpenAI along with selected screen images.",
+    "使用你的 Codex 登录身份和 ChatGPT 套餐额度。选中的屏幕画面和语音片段会发送给 ChatGPT。",
+  api: "OpenAI 会对 Realtime 单独计费，与 ChatGPT 分开。监听期间，音频会连同选中的屏幕画面一起流式传输给 OpenAI。",
   gemini:
-    "While listening, Google receives mic audio and your primary screen at up to 1 frame/sec, even during silence. Free-tier data may be used to improve Google products.",
+    "监听期间，Google 会接收麦克风音频和你主屏幕的画面（最高每秒 1 帧），即使处于静音（silence）状态也不例外。免费套餐的数据可能用于改进 Google 产品。",
   routerlive:
-    "While listening, OpenRouter and Google receive mic audio and your primary screen at up to 1 frame/sec, even during silence. Uses your OpenRouter key and credits. Realtime is in alpha.",
+    "监听期间，OpenRouter 和 Google 会接收麦克风音频和你主屏幕的画面（最高每秒 1 帧），即使在静音（silence）状态也不例外。使用你的 OpenRouter 密钥和额度。实时模式目前处于 Alpha 阶段。",
   vercel:
-    "Gemini 4 Neon Fast uses Vercel’s higher-priced Fast tier. Vercel and the model provider receive prompts and screenshots on demand. Voice uses local Whisper.",
+    "Gemini 4 Neon Fast 使用 Vercel 价格更高的 Fast 档位。Vercel 和模型提供商会按需接收提示词和屏幕截图。语音使用本地 Whisper。",
   custom:
-    "Choose a model that accepts images and tool calls. Your server receives prompts and screenshots on demand. Whisper keeps microphone audio on this computer.",
+    "请选择支持图像和工具调用的模型。你的服务器会按需接收提示词和屏幕截图。Whisper 会将麦克风音频保留在这台电脑上。",
   openrouter:
-    "OpenRouter bills your API account. Your prompts, screen images and voice clips may go to third-party model providers.",
+    "OpenRouter 会向你的 API 账户计费。你的提示词、屏幕画面和语音片段可能会发送给第三方模型提供商。",
   ollama:
-    "Choose a local vision model. Turn off Ollama cloud features. Whisper runs on this computer for voice commands.",
+    "请选择本地视觉模型，并关闭 Ollama 云端功能。语音指令由这台电脑上的 Whisper 处理。",
   studio:
-    "Load a vision model in MonstarX Studio, then refresh. Whisper handles spoken commands locally. No API key needed.",
+    "在 MonstarX Studio 中加载视觉模型，然后刷新。语音指令由本地 Whisper 处理，无需 API 密钥。",
   minicpm:
-    "While listening, MiniCPM receives your mic and a screen image every second, even in silence. It writes temporary files on this computer. Replies are read-only. Type built-in commands to act.",
+    "监听期间，MiniCPM 会接收你的麦克风音频和每秒一帧的屏幕画面，即使静音时也是如此。它会在这台电脑上写入临时文件。回复仅支持只读操作，输入内置命令才能执行操作。",
 };
 const localProviders = ["studio", "minicpm", "ollama"];
 let localSpeech = false;
@@ -61,7 +61,7 @@ const canSpeak = () =>
 
 function loadLanguages() {
   $("language").replaceChildren(
-    new Option("Automatic · Match my request", "auto"),
+    new Option("自动 · 跟随我的请求", "auto"),
     ...prefs.languages.map(({ id, label, native }) => {
       const text = !native || label === native ? label : label + " · " + native;
       return new Option(text, id);
@@ -75,24 +75,24 @@ function updateLanguage() {
   $("languageHint").hidden = !entry && !usesWhisper();
   $("languageHint").textContent =
     selected() === "minicpm"
-      ? "MiniCPM handles spoken language itself. This setting applies to built-in text commands."
+      ? "MiniCPM 会自行处理语音语言。此设置仅应用于内置文本命令。"
       : speechBlocked()
-        ? "Text only. Whisper can’t transcribe " +
+        ? "仅文本（Text only）。Whisper 无法转写 " +
           entry.label +
-          ". To speak, choose a connection that supports it."
+          "。如需语音，请选择支持该语言的连接方式。"
         : usesWhisper()
-          ? "Use multilingual Whisper for speech. Older base.en installs only recognize English."
-          : "Applies to commands and replies. Voice support depends on the model.";
+          ? "语音使用多语言 Whisper 识别。较旧的 base.en 安装仅支持英语。"
+          : "应用于命令和回复。语音支持取决于所选模型。";
   const examples = $("languageExamples");
   examples.hidden = !entry?.examples;
   examples.replaceChildren();
   if (entry?.examples) {
-    examples.append("Try ");
+    examples.append("试试 ");
     for (const text of entry.examples.slice(0, 2)) {
       const example = document.createElement("bdi");
       example.lang = entry.id;
       example.textContent = "“" + text + "”";
-      if (examples.childElementCount) examples.append(" or ");
+      if (examples.childElementCount) examples.append(" 或 ");
       examples.append(example);
     }
   }
@@ -105,22 +105,21 @@ function warning(text = "") {
   if (text) $("setupError").scrollIntoView({ block: "nearest" });
 }
 function displayModel(provider, id) {
-  $("activeModel").textContent =
-    names[provider] + " · " + (id || "Automatic model");
+  $("activeModel").textContent = names[provider] + " · " + (id || "自动模型");
   $("identity").hidden = !$("settings").hidden;
 }
 function buttons() {
   const next = first && page !== "Permissions";
   $("save").textContent = next
-    ? "Continue"
+    ? "继续"
     : first && canSpeak()
-      ? "Start listening"
-      : "Save changes";
+      ? "开始监听"
+      : "保存更改";
   $("secondary").textContent = next
-    ? "Skip for now"
+    ? "暂不设置"
     : first && canSpeak()
-      ? "Use text only"
-      : "Cancel";
+      ? "仅用文本"
+      : "取消";
   $("save").disabled =
     checking ||
     (!choices.length &&
@@ -155,7 +154,7 @@ function capabilities() {
     selected() === "chatgpt" && choices.find((m) => m.id === modelId())?.tiers;
   $("speedOptions").hidden = !tiers?.length;
   $("speed").replaceChildren(
-    new Option("Use Codex settings", ""),
+    new Option("使用 Codex 设置", ""),
     ...(tiers || []).map((t) => new Option(t.name, t.id)),
   );
   if (tiers && tiers.some((t) => t.id === prefs.speed))
@@ -166,7 +165,8 @@ let customRoot = "";
 function updateCustomRoot() {
   const cred = prefs.credentials.custom;
   let root = "";
-  let hint = "Use HTTPS or a local server. Opensky adds /chat/completions.";
+  let hint =
+    "请使用 HTTPS 或本地服务器。ProSkydive 会自动补全 /chat/completions。";
   try {
     root = normalizeBaseUrl($("baseUrl").value);
   } catch (error) {
@@ -178,18 +178,16 @@ function updateCustomRoot() {
   const changed = !!prefs.customBaseUrl && root !== prefs.customBaseUrl;
   const fromEnv = !!root && root === cred.envBaseUrl;
   const saved = cred.saved && !changed && !remove;
-  if (changed && root)
-    hint =
-      "Saving a new URL clears the previous key and turns off automatic listening.";
+  if (changed && root) hint = "保存新的 URL 会清除之前的密钥并关闭自动监听。";
   $("baseHint").textContent = hint;
   $("key").disabled = !root || fromEnv;
   $("key").placeholder = fromEnv
-    ? "Using OPENSKY_CUSTOM_API_KEY"
+    ? "正在使用 OPENSKY_CUSTOM_API_KEY"
     : saved
-      ? "Saved in your key store"
+      ? "已保存在你的密钥库中"
       : remove
-        ? "Key will be removed on save"
-        : "Leave blank if no key is required";
+        ? "保存后将移除密钥"
+        : "无需密钥时可留空";
   $("remove").hidden = !saved || fromEnv;
   $("autoListen").disabled = changed;
   if (changed) $("autoListen").checked = false;
@@ -205,27 +203,27 @@ function refreshVoice() {
   $("capability").textContent = live
     ? "Live audio + video"
     : canSpeak()
-      ? "Voice + screen"
-      : "Text + screen";
+      ? "语音 + 屏幕"
+      : "文本 + 屏幕";
   $("voiceOptions").hidden = !canSpeak();
   $("micDetail").textContent = canSpeak()
-    ? "Allow voice commands. Optional for typing."
-    : "You can check access now. Choose a voice model or enable local speech to listen.";
+    ? "允许语音指令。打字输入时可不必开启。"
+    : "现在可以检查访问权限。请选择语音模型或启用本地语音后再监听。";
   $("voiceNote").textContent = $("autoListen").disabled
-    ? "Save the new API URL first. You can then turn on automatic listening here."
+    ? "请先保存新的 API 地址，然后即可在此开启自动监听。"
     : selected() === "minicpm"
-      ? "Starts streaming mic audio and screen images to the local MiniCPM server when Opensky opens."
+      ? "ProSkydive 打开时会开始将麦克风音频和屏幕画面流式传输到本地 MiniCPM 服务器。"
       : usesWhisper()
-        ? "Starts the microphone on launch. Whisper transcribes speech locally. Your selected vision model gets text and screen images as needed."
+        ? "启动时开启麦克风。Whisper 在本地转写语音。所选视觉模型会按需接收文本和屏幕截图。"
         : live
-          ? "Opening Opensky will stream your mic and primary screen to " +
-            (selected() === "gemini" ? "Google" : "OpenRouter and Google") +
-            " until you stop. API charges may apply."
+          ? "打开 ProSkydive 后，会将麦克风和主屏幕流式传输到 " +
+            (selected() === "gemini" ? "Google" : "OpenRouter 和 Google") +
+            "，直到你停止。可能产生 API 费用。"
           : selected() === "api"
-            ? "Starts streaming microphone audio to OpenAI when Opensky opens."
-            : "Starts the microphone when Opensky opens. Spoken commands and screen images go to " +
+            ? "打开 ProSkydive 时开始将麦克风音频流式传输到 OpenAI。"
+            : "打开 ProSkydive 时开启麦克风。语音指令和屏幕画面会发送给 " +
               names[selected()] +
-              ".";
+              "。";
   buttons();
 }
 function populate(list, custom = false) {
@@ -239,12 +237,12 @@ function populate(list, custom = false) {
       (m) =>
         new Option(
           m.id +
-            (m.audio && (!usesWhisper() || chatWhisper()) ? " · Voice" : ""),
+            (m.audio && (!usesWhisper() || chatWhisper()) ? " · 语音" : ""),
           m.id,
         ),
     ),
   );
-  if (custom) menu.add(new Option("Custom model…", "custom"));
+  if (custom) menu.add(new Option("自定义模型…", "custom"));
   menu.hidden = manual;
   if (list.some((m) => m.id === saved)) menu.value = saved;
   else if (custom && saved && (selected() !== "ollama" || !list.length))
@@ -267,11 +265,11 @@ async function checkChatSpeech() {
   localSpeech = false;
   $("localPanel").hidden = !chatWhisper();
   $("notice").textContent = chatWhisper()
-    ? "Audio stays on this computer. If Whisper stops, you can still type. ChatGPT plan limits apply to model requests."
+    ? "音频保留在这台电脑上。即使 Whisper 停止，你仍可打字输入。模型请求受 ChatGPT 套餐额度限制。"
     : descriptions.chatgpt;
   refreshVoice();
   if (!chatWhisper()) return;
-  $("localState").textContent = "Checking local Whisper…";
+  $("localState").textContent = "正在检查本地 Whisper…";
   const result = await sky
     .invoke("gatewayModels", "chatgpt")
     .catch(() => ({ speech: false }));
@@ -279,7 +277,7 @@ async function checkChatSpeech() {
   localSpeech = result.speech;
   $("localState").textContent = localSpeech
     ? "Whisper ready"
-    : "Text only · Start Whisper to use voice";
+    : "仅文本 · 启动 Whisper 以使用语音";
   refreshVoice();
 }
 $("localVoice").onchange = () => {
@@ -317,21 +315,21 @@ async function loadProvider(login = false, detect = false, refresh = false) {
   $("fallback").hidden = true;
   $("login").hidden = true;
   $("account").textContent = login
-    ? "Finish signing in in your browser…"
-    : "Checking ChatGPT…";
+    ? "请在浏览器中完成登录…"
+    : "正在检查 ChatGPT…";
   if (cred)
     $("keyLabel").textContent =
-      id === "custom" ? "API key (optional)" : names[id] + " API key";
+      id === "custom" ? "API 密钥（可选）" : names[id] + " API key";
   if (cred && id !== "custom" && !refresh) {
     $("key").disabled = !!cred.env;
     $("key").placeholder = cred.env
-      ? "Using " + cred.env
+      ? "正在使用 " + cred.env
       : cred.saved
-        ? "Saved in your key store"
+        ? "已保存在你的密钥库中"
         : id === "vercel"
-          ? "Paste your AI Gateway key"
+          ? "粘贴你的 AI Gateway 密钥"
           : id === "gemini"
-            ? "Paste your Google AI Studio key"
+            ? "粘贴你的 Google AI Studio 密钥"
             : id === "openrouter" || id === "routerlive"
               ? "sk-or-…"
               : "sk-…";
@@ -353,24 +351,22 @@ async function loadProvider(login = false, detect = false, refresh = false) {
     return;
   }
   if (id === "vercel" || id === "custom") {
-    $("localState").textContent = "Checking local Whisper…";
+    $("localState").textContent = "正在检查本地 Whisper…";
     if (id === "vercel" || !refresh) populate([]);
     if (id === "vercel")
-      $("modelList").replaceChildren(new Option("Loading vision models…", ""));
+      $("modelList").replaceChildren(new Option("正在加载视觉模型…", ""));
     const result = await sky.invoke("gatewayModels", id);
     if (ticket !== generation) return;
     localSpeech = result.speech;
     $("localState").textContent = localSpeech
       ? "Whisper ready"
-      : "Text only · Start Whisper to use voice";
+      : "仅文本 · 启动 Whisper 以使用语音";
     if (id === "custom") {
       refreshVoice();
       return;
     }
     if (!result.models.length) {
-      warning(
-        "Couldn’t load the gateway catalog. Check the model ID or refresh.",
-      );
+      warning("无法加载网关模型目录。请检查模型 ID 或刷新重试。");
     }
     populate(
       result.models.length ? result.models : [{ id: prefs.models.vercel }],
@@ -379,9 +375,9 @@ async function loadProvider(login = false, detect = false, refresh = false) {
     return;
   }
   if (localProviders.includes(id)) {
-    $("localState").textContent = "Checking local services…";
+    $("localState").textContent = "正在检查本地服务…";
     populate([]);
-    $("modelList").replaceChildren(new Option("Looking for models…", ""));
+    $("modelList").replaceChildren(new Option("正在查找模型…", ""));
     const result = await sky.invoke("localModels", id);
     if (ticket !== generation) return;
     localSpeech = result.speech;
@@ -391,20 +387,20 @@ async function loadProvider(login = false, detect = false, refresh = false) {
     $("localState").textContent =
       result.error ||
       (mini
-        ? "Live server ready · On this computer"
+        ? "实时服务已就绪 · 位于本机"
         : result.speech
           ? "Whisper ready"
-          : "Text only · Start Whisper to use voice");
+          : "仅文本 · 启动 Whisper 以使用语音");
     populate(
       models.map((id) => ({ id, audio: mini || localSpeech })),
       id === "ollama",
     );
     if (!models.length && id !== "ollama")
-      $("modelList").replaceChildren(new Option("No model connected", ""));
+      $("modelList").replaceChildren(new Option("未连接任何模型", ""));
     return;
   }
   populate([]);
-  $("modelList").add(new Option("Checking available models…", ""));
+  $("modelList").add(new Option("正在检查可用模型…", ""));
   if (id === "chatgpt") checkChatSpeech();
   let list = [],
     reason = "";
@@ -423,24 +419,22 @@ async function loadProvider(login = false, detect = false, refresh = false) {
       const loading = loadProvider();
       $("fallback").hidden = false;
       $("fallback").textContent =
-        "No usable ChatGPT session detected. Enter a key above or select ChatGPT to sign in.";
+        "未检测到可用的 ChatGPT 会话。请在上方输入密钥，或选择 ChatGPT 进行登录。";
       await loading;
       return;
     }
     $("account").textContent = list.length
-      ? "Connected to ChatGPT"
-      : reason || "Sign in to load your models.";
+      ? "已连接到 ChatGPT"
+      : reason || "请登录以加载模型。";
     $("login").hidden = !!list.length;
     if (!list.length) {
-      $("modelList").replaceChildren(new Option("No available models", ""));
+      $("modelList").replaceChildren(new Option("无可用模型", ""));
       return;
     }
   }
   if (id === "openrouter" && !list.length) {
     list = [{ id: prefs.defaults.openrouter, audio: true }];
-    warning(
-      "Could not load the OpenRouter catalog. Showing the default model.",
-    );
+    warning("无法加载 OpenRouter 目录，已显示默认模型。");
   }
   populate(list);
 }
@@ -455,7 +449,7 @@ $("provider").onchange = () => loadProvider();
 $("remove").onclick = () => {
   remove = true;
   $("key").value = "";
-  $("key").placeholder = "Key will be removed on save";
+  $("key").placeholder = "保存后将移除密钥";
   $("remove").hidden = true;
 };
 function isReady(name, state) {
@@ -466,25 +460,24 @@ async function refreshPermissions() {
   const p = await sky.invoke("permissions");
   prefs.permissions = p;
   $("inputName").textContent =
-    prefs.platform === "darwin" ? "Accessibility" : "Desktop control";
+    prefs.platform === "darwin" ? "辅助功能" : "桌面控制";
   $("inputDetail").textContent = p.detail;
-  $("screenDetail").textContent =
-    p.screenDetail || "Read your screen to locate controls.";
+  $("screenDetail").textContent = p.screenDetail || "读取你的屏幕以定位控件。";
   for (const name of ["input", "screen", "mic"]) {
     const ready = isReady(name, p[name]);
     const button = $(name + "Perm");
     button.disabled = ready || checking || p[name] === "restricted";
     button.textContent = ready
-      ? "✓ Ready"
+      ? "✓ 已就绪（Ready）"
       : p[name] === "settings"
-        ? "Settings ↗"
+        ? "设置（Settings）↗"
         : p[name] === "restricted"
-          ? "Restricted"
+          ? "受限"
           : p[name] === "help"
-            ? "Setup ↗"
+            ? "设置向导 ↗"
             : p[name] === "allow"
-              ? "Allow ↗"
-              : "Test";
+              ? "允许（Allow）↗"
+              : "测试";
   }
 }
 async function checkPermission(name) {
@@ -521,11 +514,11 @@ async function checkPermission(name) {
     )
       await sky.invoke("permissions", name);
     throw Error(
-      (name === "mic" ? "Microphone" : "Screen") +
-        " access failed. " +
+      (name === "mic" ? "麦克风" : "屏幕") +
+        "访问失败。" +
         message(e) +
         (prefs.platform === "darwin"
-          ? " After granting access, quit and reopen Opensky."
+          ? " 授权后请退出并重新打开 ProSkydive。"
           : ""),
     );
   }
@@ -590,15 +583,15 @@ async function openSettings(saved, reconnect = false) {
   prefs = saved || (await sky.invoke("settings"));
   tested.clear();
   first = !prefs.onboarded;
-  $("title").textContent = first ? "Welcome to Opensky" : "Opensky settings";
+  $("title").textContent = first ? "欢迎使用 ProSkydive" : "ProSkydive 设置";
   $("subtitle").textContent = first
-    ? "Choose a connection, then check access."
-    : "Manage your connection and desktop access.";
+    ? "选择连接方式，然后检查访问权限。"
+    : "管理你的连接和桌面访问权限。";
   $("command").hidden = $("identity").hidden = true;
   $("settings").hidden = false;
   $("shortcut").textContent = prefs.shortcut;
   $("pointerMode").value = prefs.pointerMode;
-  $("appVersion").textContent = "Opensky " + prefs.version;
+  $("appVersion").textContent = "ProSkydive " + prefs.version;
   $("updateRow").hidden = !prefs.packaged;
   $("automaticUpdates").checked = prefs.automaticUpdates;
   $("provider").value = prefs.provider;
@@ -618,12 +611,12 @@ async function openSettings(saved, reconnect = false) {
   const ttsCred = sp.credentials || {};
   $("ttsKey").disabled = !!ttsCred.env;
   $("ttsKeyHint").textContent = ttsCred.env
-    ? "Using " + ttsCred.env + " from environment."
+    ? "正在使用环境变量 " + ttsCred.env + "。"
     : ttsCred.saved
-      ? "Bailian API key saved securely."
+      ? "百炼 API 密钥已安全保存。"
       : ttsCred.cli
-        ? "Auto-detected API key from ~/.bailian/config.json."
-        : "Enter your Bailian API key or log in with bailian CLI.";
+        ? "已自动读取 ~/.bailian/config.json 中的百炼密钥。"
+        : "请输入百炼 API 密钥，或使用百炼 CLI 登录。";
   $("ttsTestStatus").textContent = "";
   tabs("Connection");
   sky.send("resize", document.querySelector("main").offsetHeight + 32);
@@ -632,7 +625,7 @@ async function openSettings(saved, reconnect = false) {
 $("back").onclick = closeSettings;
 $("gear").onclick = () => openSettings();
 $("testSpeech").onclick = async () => {
-  $("ttsTestStatus").textContent = "Testing…";
+  $("ttsTestStatus").textContent = "试听中…";
   $("testSpeech").disabled = true;
   try {
     await sky.invoke("testSpeech", {
@@ -643,7 +636,7 @@ $("testSpeech").onclick = async () => {
       workspaceId: $("ttsWorkspace").value.trim(),
       apiKey: $("ttsKey").disabled ? "" : $("ttsKey").value.trim(),
     });
-    $("ttsTestStatus").textContent = "Playing sample…";
+    $("ttsTestStatus").textContent = "正在播放示例…";
   } catch (e) {
     $("ttsTestStatus").textContent = message(e);
   } finally {
@@ -662,9 +655,7 @@ async function save(listen) {
     !$("key").value.trim()
   ) {
     tabs("Connection");
-    warning(
-      "Enter your " + names[id] + " API key or choose another connection.",
-    );
+    warning("请输入 " + names[id] + " API key，或选择其他连接方式。");
     $("key").focus();
     return;
   }
@@ -676,14 +667,14 @@ async function save(listen) {
       warning(
         $("baseUrl").value.trim()
           ? $("baseHint").textContent
-          : "Enter the API base URL.",
+          : "请输入 API 基础地址。",
       );
       return;
     }
   }
   if (!modelId()) {
     tabs("Connection");
-    warning("Choose a model first.");
+    warning("请先选择模型。");
     return;
   }
   if (first && page !== "Permissions") {

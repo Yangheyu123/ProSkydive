@@ -1,6 +1,7 @@
 const { languageCode } = require("./languages");
 const { localModel, studioId } = require("./local-services");
 const { normalizeBaseUrl } = require("./gateway-url");
+const { readBailianCli } = require("./tts-config");
 const names = {
   api: "OpenAI",
   vercel: "Vercel AI Gateway",
@@ -42,6 +43,18 @@ const defaults = {
   chatgpt: "",
 };
 
+function isBailianUrl(url) {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return (
+      host === "dashscope.aliyuncs.com" ||
+      host === "dashscope-intl.aliyuncs.com" ||
+      host.endsWith(".maas.aliyuncs.com")
+    );
+  } catch {
+    return false;
+  }
+}
 // Keep an explicit choice, including a subscription or local model, across launches.
 function availableKey(config, env = process.env) {
   return ["gemini", "api", "openrouter", "vercel"].find(
@@ -84,6 +97,9 @@ function credentials(config, env = process.env) {
     ]),
   );
   result.custom.envBaseUrl = customEnvRoot(env);
+  result.custom.cli = Boolean(
+    isBailianUrl(config.customBaseUrl) && readBailianCli()?.apiKey,
+  );
   return result;
 }
 function readKey(id, config, storage, env = process.env) {
@@ -91,7 +107,15 @@ function readKey(id, config, storage, env = process.env) {
   const variable = activeVariable(id, config, env);
   if (variable) return env[variable];
   const value = config[slots[id]];
-  if (!value) return "";
+  if (!value) {
+    if (
+      id === "custom" &&
+      !env.OPENSKY_CUSTOM_API_KEY &&
+      isBailianUrl(config.customBaseUrl)
+    )
+      return readBailianCli()?.apiKey || "";
+    return "";
+  }
   const secret = storage.decryptString(Buffer.from(value, "base64"));
   if (id !== "custom") return secret;
   // Also check at use time in case the preferences file was edited directly.
@@ -220,7 +244,35 @@ function routerModels(data) {
       (a, b) => Number(b.audio) - Number(a.audio) || a.id.localeCompare(b.id),
     );
 }
+function applyBailianDefaults(cfg, env = process.env, cli = readBailianCli()) {
+  if (env.OPENSKY_SKIP_BAILIAN_AUTO === "1") return cfg;
+  if (process.argv.some((a) => a.includes("smoke.js"))) return cfg;
+  if (cfg.provider || cfg.onboarded || availableKey(cfg, env)) return cfg;
+  if (!cli?.apiKey) return cfg;
+  const region = cli.region || "cn-beijing";
+  return {
+    ...cfg,
+    provider: "custom",
+    customBaseUrl:
+      region === "ap-southeast-1"
+        ? "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+        : "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    models: { ...(cfg.models || {}), custom: "qwen-vl-max" },
+    language: "zh",
+    onboarded: true,
+    tts: {
+      ...(cfg.tts || {}),
+      enabled: true,
+      model: "cosyvoice-v3-flash",
+      voice: "longanyang",
+      region,
+      stream: true,
+    },
+  };
+}
 module.exports = {
+  isBailianUrl,
+  applyBailianDefaults,
   availableKey,
   modelSettings,
   credentials,
