@@ -19,17 +19,27 @@ const programs = {
 };
 const appNames = [...Object.keys(programs), ...folders];
 
+const zhPrefix =
+  /^(?:(?:能不能帮我|可不可以帮我|可以帮我|请帮我一下|请帮我|麻烦帮我|麻烦你|请你|帮我一下|帮我|帮忙|能帮我|能不能|可不可以|可以|麻烦|请|给我|我想要|我想|我要)\s*)+/u;
+const zhSuffix =
+  /(?:[，,]?\s*(?:可以吗|好吗|行吗|谢谢你|一下|谢谢|吧|吗|呢|啊|呀|哦|嘛))+$/u;
+
 function spoken(input) {
-  return input
+  let text = input
     .trim()
     .toLowerCase()
-    .replace(/[.!?]+$/, "")
+    .replace(/[.!?。！？]+$/u, "")
     .trim()
     .replace(/\s+/g, " ")
     .replace(/^(?:hey,? )?open ?sky,? /, "")
     .replace(/^(?:can you |could you )/, "")
     .replace(/^please,? /, "")
     .replace(/,? please$/, "");
+  for (;;) {
+    const next = text.replace(zhPrefix, "").replace(zhSuffix, "").trim();
+    if (next === text) return text;
+    text = next;
+  }
 }
 function local(input, language, platform = process.platform) {
   const literal = /^(type|label) ([\s\S]+)$/i.exec(input.trim());
@@ -57,7 +67,7 @@ function local(input, language, platform = process.platform) {
   if (text === "click") return { action: "click" };
   const record = /^record (\d+)(?: seconds?)?$/.exec(text);
   if (record) return { action: "record", seconds: +record[1] };
-  return quickCommand(input, language);
+  return quickCommand(text, language);
 }
 
 // Resolve a short follow-up only after a successful local scroll. Never infer
