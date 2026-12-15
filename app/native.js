@@ -1,6 +1,7 @@
 // Bind once. No shell or helper process on the input path.
 const ffi = require("koffi");
 const { windowsTyping } = require("./input-guard");
+const { normalizeShortcut } = require("./commands");
 const mac = process.platform === "darwin";
 const keys = {
   enter: [36, 13],
@@ -9,6 +10,8 @@ const keys = {
   escape: [53, 27],
   backspace: [51, 8],
   delete: [117, 46],
+  insert: [114, 45],
+  capslock: [57, 20],
   left: [123, 37],
   right: [124, 39],
   down: [125, 40],
@@ -27,6 +30,10 @@ const keys = {
   ",": [43, 188],
   ".": [47, 190],
   "/": [44, 191],
+  ";": [41, 186],
+  "'": [39, 222],
+  "\\": [42, 220],
+  "`": [50, 192],
   "[": [33, 219],
   "]": [30, 221],
   f1: [122, 112],
@@ -154,7 +161,8 @@ function windows() {
 }
 const driver = mac ? quartz() : windows();
 driver.press = (value) => {
-  const chord = value
+  const normalized = normalizeShortcut(value);
+  const chord = normalized
     .toLowerCase()
     .split("+")
     .map((s) => s.trim());
@@ -173,7 +181,7 @@ driver.press = (value) => {
         (i < chord.length - 1 && !Object.hasOwn(modifiers, k)),
     )
   )
-    throw Error("Unsupported shortcut");
+    throw Error("Unsupported shortcut: " + value);
   let mask = 0;
   const held = [];
   try {

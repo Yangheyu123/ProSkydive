@@ -1,7 +1,12 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
-const { local, validate } = require("../app/commands");
+const {
+  local,
+  validate,
+  normalizeShortcut,
+  normalizeSteps,
+} = require("../app/commands");
 const { matchLabel, closeLabelWorker, LabelPool } = require("../app/pointing");
 
 test("Chinese zero-token commands cover scroll, open, tabs and editing", () => {
@@ -247,4 +252,46 @@ test("pointing recreates a crashed worker and releases an idle one", async () =>
   } finally {
     await pool.close();
   }
+});
+
+test("normalizeShortcut maps common model key aliases and trailing plus", () => {
+  const cases = [
+    ["Win+Up", "meta+up"],
+    ["Windows + ArrowUp", "meta+up"],
+    ["super+down", "meta+down"],
+    ["Command+L", "primary+l"],
+    ["cmd+t", "primary+t"],
+    ["Control+Shift+T", "ctrl+shift+t"],
+    ["Option+Left", "alt+left"],
+    ["Return", "enter"],
+    ["Esc", "escape"],
+    ["Del", "delete"],
+    ["Spacebar", "space"],
+    ["Page_Down", "pagedown"],
+    ["Ctrl++", "ctrl+="],
+    ["primary + +", "primary+="],
+    ["+", "="],
+    ["F11", "f11"],
+  ];
+  for (const [input, expected] of cases) {
+    assert.equal(normalizeShortcut(input), expected, input);
+  }
+  assert.deepEqual(normalizeSteps({ action: "press", text: "Win + ArrowUp" }), [
+    { action: "press", text: "meta+up" },
+  ]);
+});
+
+test("Chinese maximize and fullscreen zero-token shortcuts work per platform", () => {
+  assert.deepEqual(local("最大化窗口", "zh", "win32"), {
+    action: "press",
+    text: "meta+up",
+  });
+  assert.deepEqual(local("全屏显示", "zh", "win32"), {
+    action: "press",
+    text: "f11",
+  });
+  assert.deepEqual(local("最大化窗口", "zh", "darwin"), {
+    action: "press",
+    text: "ctrl+meta+f",
+  });
 });

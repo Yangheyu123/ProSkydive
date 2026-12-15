@@ -1,6 +1,7 @@
 // Linux input is deliberately unprivileged. Never interpolate a prompt into a shell.
 const { execFile, spawn } = require("node:child_process");
 const { homedir } = require("node:os");
+const { normalizeShortcut } = require("./commands");
 
 function run(file, args, stdin) {
   return new Promise((resolve, reject) => {
@@ -31,6 +32,8 @@ const symbols = {
   space: "space",
   escape: "Escape",
   delete: "Delete",
+  insert: "Insert",
+  capslock: "Caps_Lock",
   home: "Home",
   end: "End",
   left: "Left",
@@ -44,6 +47,12 @@ const symbols = {
   ",": "comma",
   ".": "period",
   "/": "slash",
+  ";": "semicolon",
+  "'": "apostrophe",
+  "\\": "backslash",
+  "`": "grave",
+  "[": "bracketleft",
+  "]": "bracketright",
   f1: "F1",
   f2: "F2",
   f3: "F3",
@@ -65,7 +74,7 @@ const modifiers = {
   meta: "super",
 };
 function chord(value) {
-  const parts = value
+  const parts = normalizeShortcut(value)
     .toLowerCase()
     .split("+")
     .map((s) => s.trim());
@@ -75,7 +84,7 @@ function chord(value) {
     parts.some((k) => !Object.hasOwn(modifiers, k)) ||
     (!/^[a-z0-9]$/.test(key) && !Object.hasOwn(symbols, key))
   )
-    throw Error("Unsupported shortcut");
+    throw Error("Unsupported shortcut: " + value);
   return { mods: parts.map((k) => modifiers[k]), key: symbols[key] || key };
 }
 const apps = {
