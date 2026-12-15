@@ -954,8 +954,8 @@ function connect() {
             const gui = new BailianGuiExecutor({
               apiKey: key,
               baseUrl: config.customBaseUrl,
-              model: "gui-plus",
-              fallbackModel: "qwen3-vl-plus",
+              model: "qwen3-vl-plus",
+              fallbackModel: "gui-plus",
             });
             return gui.run(goal, {
               frame: () => media("frame"),

@@ -310,9 +310,13 @@ function normalizeShortcut(value) {
 function normalizeStep(raw) {
   if (!raw || typeof raw !== "object") return raw;
   const s = { ...raw };
-  if (Array.isArray(s.x) && s.x.length >= 2 && s.y == null) {
-    s.y = Number(s.x[1]);
-    s.x = Number(s.x[0]);
+  if (Array.isArray(s.x)) {
+    if (s.x.length >= 2 && s.y == null) {
+      s.y = Number(s.x[1]);
+      s.x = Number(s.x[0]);
+    } else if (s.x.length >= 1) {
+      s.x = Number(s.x[0]);
+    }
   }
   if (Array.isArray(s.y) && s.y.length >= 1) s.y = Number(s.y[0]);
   for (const k of ["x", "y", "w", "h", "dy", "seconds"]) {

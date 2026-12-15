@@ -234,6 +234,40 @@ function normalizeStepLike(raw) {
       if (pair.y != null) step.y = pair.y;
     }
   }
+  if (Array.isArray(step.x)) {
+    const rawX = Number(step.x[0]);
+    const rawY = step.y != null ? Number(step.y) : Number(step.x[1]);
+    if (Number.isFinite(rawX)) {
+      step.x =
+        rawX > 1000 && rawX <= 4096
+          ? Math.min(
+              1000,
+              Math.max(
+                0,
+                Math.round(
+                  (rawX * 1000) /
+                    (rawX > 1920 ? 3840 : rawX > 1536 ? 1920 : 1536),
+                ),
+              ),
+            )
+          : rawX;
+    }
+    if (Number.isFinite(rawY)) {
+      step.y =
+        rawY > 1000 && rawY <= 2160
+          ? Math.min(
+              1000,
+              Math.max(
+                0,
+                Math.round(
+                  (rawY * 1000) /
+                    (rawY > 1080 ? 2160 : rawY > 864 ? 1080 : 864),
+                ),
+              ),
+            )
+          : rawY;
+    }
+  }
   if (action === "press" && step.text == null)
     step.text = firstDefined(step.key, step.keys, step.combo, step.shortcut);
   else if (action === "type" && step.text == null)
