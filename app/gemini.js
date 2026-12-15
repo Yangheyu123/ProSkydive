@@ -6,6 +6,7 @@ const { readLabel } = require("./pointing");
 const { isLoud } = require("./speech");
 const { google, router } = require("./gemini-wire");
 const { liveModels } = require("./providers");
+const { resolveProxyAgent } = require("./proxy-agent");
 
 const jpeg = "data:image/jpeg;base64,";
 const frameInterval = 1000;
@@ -111,11 +112,17 @@ class Gemini {
     if (this.closed) return Promise.resolve();
     return (this.connection ??= this.open());
   }
-  open(retry = true) {
+  async open(retry = true) {
+    const { url, headers } = this.wire;
+    const agent =
+      this.Socket === WebSocket
+        ? await resolveProxyAgent(url, this.resolveProxy)
+        : undefined;
+    if (this.closed) return;
     return new Promise((resolve, reject) => {
-      const { url, headers } = this.wire;
       const ws = (this.ws = new this.Socket(url, {
         headers,
+        ...(agent ? { agent } : {}),
         perMessageDeflate: false,
         handshakeTimeout: 10000,
       }));
@@ -301,6 +308,7 @@ class Gemini {
       return this.renewIfIdle();
     }
     if (e.cost != null) this.cost?.(e.cost);
+    if (e.audio) this.onAudio?.(Buffer.from(e.audio, "base64"));
     if (e.started) {
       this.speaking = true;
       this.resumeVideo();
@@ -310,6 +318,7 @@ class Gemini {
       e.interrupted ||
       e.cancelled?.some((id) => this.turn?.pending?.has(id))
     ) {
+      this.onAudioDone?.();
       this.barge();
       return;
     }
@@ -347,6 +356,7 @@ class Gemini {
       this.turn = null;
       clearTimeout(this.timer);
       this.screen?.pause();
+      this.onAudioDone?.();
       this.done(turn.reply.trim() || "Done");
       this.renewIfIdle();
     }

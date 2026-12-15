@@ -75,6 +75,14 @@ function google(key, model, preferences) {
     },
     read(e) {
       const content = e.serverContent;
+      const audio =
+        content?.modelTurn?.parts
+          ?.map((p) =>
+            p.inlineData?.mimeType?.startsWith("audio/pcm")
+              ? p.inlineData.data
+              : "",
+          )
+          .join("") || undefined;
       return {
         ready: !!e.setupComplete,
         resume: e.sessionResumptionUpdate,
@@ -87,6 +95,7 @@ function google(key, model, preferences) {
         interrupted: content?.interrupted,
         cancelled: e.toolCallCancellation?.ids,
         delta: content?.outputTranscription?.text,
+        audio,
         calls: e.toolCall?.functionCalls,
         done:
           content?.turnComplete && content.interactionStatus !== "IN_PROGRESS",
@@ -155,6 +164,8 @@ function router(key, model, preferences) {
         case "response.output_audio_transcript.delta":
         case "response.output_text.delta":
           return { delta: e.delta };
+        case "response.output_audio.delta":
+          return { audio: e.delta };
         case "response.done": {
           if (e.response.status === "cancelled") return { interrupted: true };
           if (e.response.status !== "completed") return { error: true };

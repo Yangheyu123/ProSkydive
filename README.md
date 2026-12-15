@@ -16,6 +16,7 @@
 </p>
 
 <p align="center">
+  <a href="#全国产双脑全双工架构">双脑架构</a> ·
   <a href="#核心升级">核心升级</a> ·
   <a href="#环境要求">环境要求</a> ·
   <a href="#从源码快速启动">快速启动</a> ·
@@ -29,14 +30,35 @@
 
 **ProSkydive** 是基于开源项目 [saadkamal/opensky](https://github.com/saadkamal/opensky)（MIT 协议）深度定制增强的桌面智能体。它可以听懂你的中文语音或文字指令，替你打开应用、点击按钮、滚动页面、输入文字，并在多个窗口之间协同完成操作。
 
-上游 Opensky 已经证明了“用公开模型 API 也能做出响应迅速的桌面副驾驶”。ProSkydive 在此基础上，围绕**中文体验、阿里云百炼生态、本地零 Token 快路径和端到端响应速度**做了系统级重写与增强，让中文用户真正可以开箱即用。
+上游 Opensky 已经证明了“用公开模型 API 也能做出响应迅速的桌面副驾驶”。ProSkydive 在此基础上，围绕**全国产双脑全双工架构、中文体验、阿里云百炼生态、本地零 Token 快路径和端到端响应速度**做了系统级重写与增强，让中文用户真正可以开箱即用。
+
+## 全国产双脑全双工架构（对标 Gemini 4 Live / OpenAI Skydive）
+
+ProSkydive 把「实时语音对话与意图理解」和「看屏规划与桌面执行」拆成两个专职大脑，全部由阿里云百炼模型驱动，全链路国内直连：
+
+| 角色 | 百炼模型 | 核心能力 |
+| --- | --- | --- |
+| **全双工快脑** | `qwen3.8-omni-flash-realtime` | 实时听声、深度意图理解；原生 **24kHz 语音流直出**，低延迟边听边说；内置**语义 VAD**（`semantic_vad`），按语义自然判断说话起止与打断 |
+| **专用 GUI 执行脑** | `gui-plus`（自动兼容降级 `qwen3-vl-plus`） | 纯 AI 直接看高清屏幕，自主规划并执行多步桌面操作；**零固定流程硬编码**，不依赖预设脚本或固定步骤 |
+
+协同流程：
+
+1. 全双工快脑持续接收麦克风音频与屏幕上下文，实时理解自然语言请求，决定何时调用桌面工具；
+2. 需要操作桌面时，交由专用 GUI 执行脑查看最新高清画面，自主规划下一步点击、输入、滚动等动作；
+3. 执行结果与最新画面回传快脑，由快脑用原生语音继续对话或确认结果，全程支持自然打断。
+
+**无缝对比体验**：在 **Settings → Connection** 中可一键切换：
+
+- **阿里云百炼双脑全双工（国内直连推荐）**：`qwen3.8-omni-flash-realtime` 快脑 + `gui-plus` / `qwen3-vl-plus` 专用 GUI 执行脑；
+- **Google Gemini 4 Live**：`gemini-4-live`，便于与上游及国际主流实时模型横向对比。
 
 ## 核心升级
 
 | 升级方向 | ProSkydive 的做法 | 带来的体验 |
 | --- | --- | --- |
 | **全简体中文界面与本土化** | 界面文案、托盘菜单、引导流程、状态提示与错误信息全面简体中文化 | 无需适应英文界面，中文指令与中文回复自然衔接 |
-| **阿里云百炼生态开箱即用** | 自动读取本机 `bailian` CLI 凭据；视觉控制大脑接入 `qwen3-vl-plus`；集成 **CosyVoice 实时流式 TTS** | 已有百炼 CLI 登录态即可零配置使用；回答可实时语音播报 |
+| **全国产双脑全双工架构** | 全双工快脑 `qwen3.8-omni-flash-realtime` 负责实时听声、意图理解与原生 24kHz 语音流；专用 GUI 执行脑 `gui-plus`（兼容降级 `qwen3-vl-plus`）负责看高清屏自主规划多步操作 | 对标 Gemini 4 Live / OpenAI Skydive，国内直连低延迟，设置页可一键切换 Gemini 4 Live 对比 |
+| **阿里云百炼生态开箱即用** | 自动读取本机 `bailian` CLI 凭据；默认接入双脑全双工模型；另集成 **CosyVoice 实时流式 TTS** | 已有百炼 CLI 登录态即可零配置使用；原生实时语音回复，亦可选 CosyVoice 播报 |
 | **中文零 Token 本地快路径 + 常驻 OCR** | 常见中文单步指令本地直接执行；OCR Worker 常驻复用 | 高频操作 0 Token、秒级响应；文字定位延迟显著降低 |
 | **P0 级 Token 与速度优化** | Gemini Live 空闲停帧、OpenRouter 取消 1000ms 人为节流、Realtime 旧图清理、自适应截图压缩与缩略图差分、Qwen3 推理字段兼容清洗 | 更少 Token、更低延迟、更稳定的百炼视觉模型兼容性 |
 
@@ -56,16 +78,18 @@ ProSkydive 会自动读取 `~/.bailian/config.json`，兼容 `api_key`、`apiKey
 当应用尚未配置任何模型连接、但检测到本机 `bailian` CLI 已登录时，会自动完成以下初始化：
 
 - 连接阿里云百炼 OpenAI 兼容接口（北京：`https://dashscope.aliyuncs.com/compatible-mode/v1`；新加坡：`https://dashscope-intl.aliyuncs.com/compatible-mode/v1`）；
-- 默认启用视觉控制大脑 **`qwen3-vl-plus`**（支持图像理解与工具调用）；
+- 默认启用全双工快脑 **`qwen3.8-omni-flash-realtime`**（实时听声、深度意图理解、原生 24kHz 语音流直出与语义 VAD）；
+- 专用 GUI 执行脑默认使用 **`gui-plus`**，不可用时自动兼容降级 **`qwen3-vl-plus`**（看高清屏幕自主规划多步桌面操作）；
 - 界面语言设为简体中文；
-- 默认启用 **CosyVoice 实时流式 TTS**（`cosyvoice-v3-flash` + 默认音色 `longanyang`）。
+- 如需非原生实时语音播报，仍可启用 **CosyVoice 实时流式 TTS**（`cosyvoice-v3-flash` + 默认音色 `longanyang`）。
 
 > 如需关闭自动衔接、完全手动配置，可在启动前设置环境变量 `OPENSKY_SKIP_BAILIAN_AUTO=1`。
 
-#### 2.2 百炼视觉控制大脑
+#### 2.2 百炼全双工快脑与专用 GUI 执行脑
 
-- 支持 **`qwen3-vl-plus`** 等支持图像理解与工具调用的百炼视觉模型（旧版 `qwen-vl-max` 已不可用）。
-- 通过 OpenAI 兼容的 Chat Completions 接口接入，复用同一套桌面操作工具链（打开应用、点击、输入、滚动、截图、标注等）。
+- **全双工快脑 `qwen3.8-omni-flash-realtime`**：通过百炼 Realtime WebSocket 接入，实时听声并理解意图，原生输出 **24kHz 语音流**；默认启用 `semantic_vad` 语义 VAD，按语义自然判断说话起止与打断。
+- **专用 GUI 执行脑 `gui-plus`（兼容降级 `qwen3-vl-plus`）**：纯 AI 直接看高清屏幕，自主规划并执行多步桌面操作，零固定流程硬编码；当 `gui-plus` 不可用时自动降级到 `qwen3-vl-plus`。
+- 支持 **`qwen3-vl-plus`** 等支持图像理解与工具调用的百炼视觉模型（旧版 `qwen-vl-max` 已不可用），复用同一套桌面操作工具链（打开应用、点击、输入、滚动、截图、标注等）。
 - 针对 Qwen3 系列模型返回的 `reasoning_content` 等推理字段做了**兼容清洗**：在工具调用续轮前自动剔除，避免污染对话历史或触发接口报错。
 - 对接口错误响应做友好提示与详情截断，便于定位鉴权、额度与限流问题。
 
@@ -135,7 +159,7 @@ npm start
 
 首次启动后：
 
-1. 若本机已登录 `bailian` CLI，ProSkydive 会自动完成百炼视觉模型与 CosyVoice TTS 的初始化；
+1. 若本机已登录 `bailian` CLI，ProSkydive 会自动完成百炼双脑全双工（快脑 + 专用 GUI 执行脑）初始化；
 2. 按引导检查系统权限并授权麦克风；
 3. 选择“开始聆听”或“仅使用文字”；
 4. 按 <kbd>Ctrl</kbd> + <kbd>Space</kbd> 唤起控制条（可在设置中修改快捷键）。
@@ -160,9 +184,10 @@ ProSkydive 支持三种方式接入百炼，按推荐程度从高到低排列：
 
 1. 在本机安装并登录阿里云百炼 CLI，确保已生成 `~/.bailian/config.json`；
 2. 直接启动 ProSkydive。检测到 CLI 凭据且尚未配置其他模型连接时，会自动启用：
-   - 视觉模型：`qwen3-vl-plus`；
+   - 全双工快脑：`qwen3.8-omni-flash-realtime`；
+   - 专用 GUI 执行脑：`gui-plus`（不可用时自动降级 `qwen3-vl-plus`）；
    - 服务区域：读取 CLI 配置中的 `cn-beijing` 或 `ap-southeast-1`，默认北京；
-   - 语音播报：`cosyvoice-v3-flash` + `longanyang` 音色，开启流式播放；
+   - 语音回复：由快脑原生 24kHz 语音流直出；可选启用 `cosyvoice-v3-flash` + `longanyang` 音色流式播报；
    - 界面语言：简体中文。
 3. 如需关闭自动衔接，启动前设置 `OPENSKY_SKIP_BAILIAN_AUTO=1`。
 
@@ -210,15 +235,15 @@ npm start
 
 ### 方式三：在 Settings 中手动配置
 
-#### 视觉模型
+#### 百炼双脑全双工
 
 1. 打开 **Settings → Connection**；
-2. 选择 **OpenAI-compatible API**；
-3. 填写 Base URL：
-   - 北京：`https://dashscope.aliyuncs.com/compatible-mode/v1`
-   - 新加坡：`https://dashscope-intl.aliyuncs.com/compatible-mode/v1`
-4. 模型 ID 填写 `qwen3-vl-plus`（支持图像理解与工具调用）；
-5. 填写 API Key（若已通过 CLI 或环境变量提供，可留空由应用自动读取），保存即可。
+2. 服务提供商选择 **阿里云百炼 · Qwen-Omni 全双工实时音视频（推荐）**；
+3. 快脑模型选择 `qwen3.8-omni-flash-realtime`（默认）；
+4. 填写 API Key（若已通过 CLI 或环境变量提供，可留空由应用自动读取），保存即可；
+5. GUI 执行脑自动使用 `gui-plus`，不可用时兼容降级 `qwen3-vl-plus`。
+
+> 如需与 Google Gemini 4 Live 横向对比，在 **Settings → Connection** 中将服务提供商切换为 **Gemini Live · Google AI Studio**，模型选择 `gemini-4-live` 并填写 Google AI Studio 密钥即可。
 
 #### CosyVoice 语音播报
 
@@ -340,7 +365,7 @@ npm run opensky -- whisper
 
 ## 与上游 Opensky 的关系
 
-ProSkydive 基于 [saadkamal/opensky](https://github.com/saadkamal/opensky)（MIT 协议）深度定制增强，保留其桌面控制架构、多模型连接能力与本地优先设计，并针对中文用户与阿里云百炼生态补齐了界面本地化、流式语音播报、中文零 Token 快路径与端到端性能优化。
+ProSkydive 基于 [saadkamal/opensky](https://github.com/saadkamal/opensky)（MIT 协议）深度定制增强，保留其桌面控制架构、多模型连接能力与本地优先设计，并针对中文用户与阿里云百炼生态补齐了**全国产双脑全双工架构**、界面本地化、流式语音播报、中文零 Token 快路径与端到端性能优化。
 
 - 上游仓库：<https://github.com/saadkamal/opensky>
 - ProSkydive 仓库：<https://github.com/Yangheyu123/ProSkydive>
@@ -348,7 +373,7 @@ ProSkydive 基于 [saadkamal/opensky](https://github.com/saadkamal/opensky)（MI
 
 ## 安全与隐私提示
 
-- 使用百炼视觉模型时，屏幕截图与文本指令会发送至对应百炼服务；使用 CosyVoice 时，待播报文本会发送至百炼语音合成服务。
+- 使用百炼双脑全双工时，屏幕截图、文本指令与麦克风音频会发送至对应百炼服务；使用 CosyVoice 时，待播报文本会发送至百炼语音合成服务。
 - 保存的 API Key 通过系统密钥库加密存储；若系统密钥库不可用（如 Linux 仅提供明文后端），请改用环境变量。
 - 不要将 API Key 写入自定义指令、脚本或提交到版本库。
 - 自动化操作可能误点或误输入，请在测试时关闭私人窗口并全程留意屏幕；按 `Esc` 或控制条上的“停止”可结束会话。

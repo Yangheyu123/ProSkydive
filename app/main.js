@@ -31,6 +31,7 @@ const {
 const { LocalCommands, folders, programs, validate } = require("./commands");
 const Live = require("./realtime");
 const BailianRealtime = require("./bailian-realtime");
+const { BailianGuiExecutor } = require("./bailian-gui");
 const { Gemini } = require("./gemini");
 const LocalVision = require("./local-vision");
 const MiniCPM = require("./minicpm");
@@ -679,16 +680,9 @@ function connect() {
       settled = delay(55);
     }
   }
-  return (live = new Client(key, {
-    prepare: () => {},
-    provider: mode,
-    model: modelSettings(config)[mode],
-    ...(mode === "custom" ? { baseUrl: config.customBaseUrl } : {}),
-    ...(mode === "bailian"
+  const nativeAudioCallbacks =
+    mode === "bailian" || mode === "gemini" || mode === "routerlive"
       ? {
-          region: resolveTtsConfig(config).region,
-          workspaceId: resolveTtsConfig(config).workspaceId,
-          onInputTranscript: (heard) => heard && status("听到：" + heard),
           onAudio: (chunk) => {
             clearTimeout(realtimeAudioGuardTimer);
             realtimeAudioGuardTimer = null;
@@ -711,7 +705,35 @@ function connect() {
             }
           },
         }
+      : {};
+  return (live = new Client(key, {
+    prepare: () => {},
+    provider: mode,
+    model: modelSettings(config)[mode],
+    resolveProxy: (url) => session.defaultSession.resolveProxy(url),
+    ...(mode === "custom" ? { baseUrl: config.customBaseUrl } : {}),
+    ...(mode === "bailian"
+      ? {
+          region: resolveTtsConfig(config).region,
+          workspaceId: resolveTtsConfig(config).workspaceId,
+          onInputTranscript: (heard) => heard && status("听到：" + heard),
+          runTask: (goal, signal) => {
+            const gui = new BailianGuiExecutor({
+              apiKey: key,
+              baseUrl: config.customBaseUrl,
+              model: "gui-plus",
+              fallbackModel: "qwen3-vl-plus",
+            });
+            return gui.run(goal, {
+              frame: () => media("frame"),
+              act,
+              status,
+              signal,
+            });
+          },
+        }
       : {}),
+    ...nativeAudioCallbacks,
     speed: config.speed,
     selected: (model) => ui("model", model),
     audioEnabled: !!config.routerAudio,
@@ -724,7 +746,13 @@ function connect() {
     shortcuts,
     act,
     done: (message) =>
-      finish(message, { speak: mode !== "minicpm" && mode !== "bailian" }),
+      finish(message, {
+        speak:
+          mode !== "minicpm" &&
+          mode !== "bailian" &&
+          mode !== "gemini" &&
+          mode !== "routerlive",
+      }),
     preview: () => visibility?.restore(),
     error: (message) => {
       stop(message);

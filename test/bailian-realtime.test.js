@@ -423,6 +423,182 @@ test("BailianRealtime prunes old image history items", async () => {
   client.close();
 });
 
+test("BailianRealtime registers run_desktop_task alongside desktop when runTask is provided", () => {
+  const { client, ws } = setup({
+    runTask: async () => "done",
+    preferences: "Be concise.",
+  });
+  ws.open();
+  const update = ws.types("session.update")[0];
+  assert.deepEqual(
+    update.session.tools.map((item) => item.name),
+    ["run_desktop_task", "desktop"],
+  );
+  const taskTool = update.session.tools[0];
+  assert.equal(taskTool.type, "function");
+  assert.deepEqual(taskTool.parameters.required, ["goal"]);
+  assert.equal(taskTool.parameters.properties.goal.type, "string");
+  assert.match(update.session.instructions, /全双工语音总控助手/);
+  assert.match(update.session.instructions, /run_desktop_task/);
+  assert.match(update.session.instructions, /Be concise\./);
+  client.close();
+});
+
+test("BailianRealtime delegates run_desktop_task to runTask and voices its summary", async () => {
+  const seen = [];
+  const done = [];
+  const { client, ws } = setup({
+    runTask: async (goal, signal) => {
+      seen.push({ goal, signal });
+      return "已在浏览器中打开新闻首页。";
+    },
+    done: (text) => done.push(text),
+    status: () => {},
+  });
+  ws.open();
+  ws.server({ type: "session.updated", session: {} });
+  await client.voiceReady();
+  await client.ask("我想看新闻");
+  const requests = ws.types("response.create").length;
+  ws.server({ type: "response.created", response: { id: "resp_task_1" } });
+  ws.server({
+    type: "response.function_call_arguments.done",
+    response_id: "resp_task_1",
+    call_id: "call_task",
+    name: "run_desktop_task",
+    arguments: JSON.stringify({ goal: "打开浏览器看今天的新闻" }),
+  });
+  ws.server({
+    type: "response.done",
+    response: {
+      id: "resp_task_1",
+      status: "completed",
+      output: [
+        {
+          type: "function_call",
+          status: "completed",
+          call_id: "call_task",
+          name: "run_desktop_task",
+          arguments: JSON.stringify({ goal: "打开浏览器看今天的新闻" }),
+        },
+      ],
+    },
+  });
+  await tick();
+  await tick();
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].goal, "打开浏览器看今天的新闻");
+  assert.equal(seen[0].signal.aborted, false);
+  const output = ws
+    .types("conversation.item.create")
+    .find((message) => message.item.type === "function_call_output");
+  assert.equal(output.item.call_id, "call_task");
+  assert.equal(output.item.output, "已在浏览器中打开新闻首页。");
+  assert.equal(ws.types("response.create").length, requests + 1);
+  ws.server({ type: "response.created", response: { id: "resp_task_2" } });
+  ws.server({
+    type: "response.audio_transcript.delta",
+    response_id: "resp_task_2",
+    delta: "已经帮你打开新闻了。",
+  });
+  ws.server({
+    type: "response.done",
+    response: { id: "resp_task_2", status: "completed", output: [] },
+  });
+  assert.deepEqual(done, ["已经帮你打开新闻了。"]);
+  client.close();
+});
+
+test("BailianRealtime aborts an in-flight run_desktop_task on interrupt", async () => {
+  let started;
+  const ready = new Promise((resolve) => (started = resolve));
+  let resolveTask;
+  const seen = [];
+  const { client, ws } = setup({
+    runTask: (goal, signal) => {
+      seen.push({ goal, signal });
+      started();
+      return new Promise((resolve) => {
+        resolveTask = resolve;
+      });
+    },
+    status: () => {},
+  });
+  ws.open();
+  ws.server({ type: "session.updated", session: {} });
+  await client.voiceReady();
+  await client.ask("打开记事本");
+  ws.server({ type: "response.created", response: { id: "resp_abort_1" } });
+  ws.server({
+    type: "response.done",
+    response: {
+      id: "resp_abort_1",
+      status: "completed",
+      output: [
+        {
+          type: "function_call",
+          status: "completed",
+          call_id: "call_abort_1",
+          name: "run_desktop_task",
+          arguments: JSON.stringify({ goal: "打开记事本写一段话" }),
+        },
+      ],
+    },
+  });
+  await ready;
+  assert.equal(seen[0].goal, "打开记事本写一段话");
+  assert.equal(seen[0].signal.aborted, false);
+  const requests = ws.types("response.create").length;
+  const outputs = ws.types("conversation.item.create").length;
+  client.interrupt();
+  assert.equal(seen[0].signal.aborted, true);
+  resolveTask("迟到的结果");
+  await tick();
+  await tick();
+  assert.equal(ws.types("response.create").length, requests);
+  assert.equal(ws.types("conversation.item.create").length, outputs);
+  client.close();
+});
+
+test("BailianRealtime aborts an in-flight run_desktop_task on close", async () => {
+  let started;
+  const ready = new Promise((resolve) => (started = resolve));
+  let signalSeen;
+  const { client, ws } = setup({
+    runTask: (goal, signal) => {
+      signalSeen = signal;
+      started();
+      return new Promise(() => {});
+    },
+    status: () => {},
+  });
+  ws.open();
+  ws.server({ type: "session.updated", session: {} });
+  await client.voiceReady();
+  await client.ask("关闭当前窗口");
+  ws.server({
+    type: "response.done",
+    response: {
+      id: "resp_close_1",
+      status: "completed",
+      output: [
+        {
+          type: "function_call",
+          status: "completed",
+          call_id: "call_close_1",
+          name: "run_desktop_task",
+          arguments: JSON.stringify({ goal: "关闭当前窗口" }),
+        },
+      ],
+    },
+  });
+  await ready;
+  assert.equal(signalSeen.aborted, false);
+  client.close();
+  assert.equal(signalSeen.aborted, true);
+  assert.equal(client.closed, true);
+});
+
 test("BailianRealtime redacts keys from server errors and ignores benign cancel errors", async () => {
   const secret = "sk-super-secret-key-123456";
   let ws;

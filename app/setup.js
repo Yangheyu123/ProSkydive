@@ -13,7 +13,7 @@ const names = {
 };
 const descriptions = {
   bailian:
-    "国内直连全双工实时音视频（Qwen-Omni-Realtime），边听边看边理解并直接执行桌面操作，自动读取 ~/.bailian/config.json 密钥，支持原生实时语音回复。",
+    "当前模式为阿里云百炼全国产双脑全双工：Qwen-Omni-Realtime 负责全双工语音对话与意图理解，GUI-Plus / Qwen3-VL 专用执行脑负责自主看屏多步控电脑。自动读取 ~/.bailian/config.json 密钥，支持原生实时语音回复，可与 Google Gemini 4 Live 在设置中一键切换对比。",
   chatgpt:
     "使用你的 Codex 登录身份和 ChatGPT 套餐额度。选中的屏幕画面和语音片段会发送给 ChatGPT。",
   api: "OpenAI 会对 Realtime 单独计费，与 ChatGPT 分开。监听期间，音频会连同选中的屏幕画面一起流式传输给 OpenAI。",
