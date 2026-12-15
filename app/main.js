@@ -1298,10 +1298,14 @@ else
     });
     visibility = new Visibility(bar);
     position(94);
-    if (process.platform === "win32")
-      setInterval(() => {
+    let activeTimer = null;
+    if (process.platform === "win32") {
+      activeTimer = setInterval(() => {
+        if (!bar || bar.isDestroyed()) return;
         if (!bar.isFocused()) previous = driver.active();
-      }, 200).unref();
+      }, 200);
+      activeTimer.unref();
+    }
     const toggle = () => {
       if (bar.isFocused()) {
         stop();
@@ -1337,11 +1341,13 @@ else
         bar.hide();
       } else show();
     });
-    screen.on("display-metrics-changed", () =>
-      position(bar.getBounds().height),
-    );
+    screen.on("display-metrics-changed", () => {
+      if (bar && !bar.isDestroyed()) position(bar.getBounds().height);
+    });
     bar.once("ready-to-show", show);
     bar.on("closed", () => {
+      clearInterval(activeTimer);
+      activeTimer = null;
       disarm();
       clearTimeout(clearMarks);
       tts.close();
