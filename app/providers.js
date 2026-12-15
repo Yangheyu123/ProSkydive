@@ -43,16 +43,45 @@ const defaults = {
   chatgpt: "",
 };
 
+const BAILIAN_VISION_MODEL = "qwen3-vl-plus";
 function isBailianUrl(url) {
   try {
     const host = new URL(url).hostname.toLowerCase();
     return (
       host === "dashscope.aliyuncs.com" ||
       host === "dashscope-intl.aliyuncs.com" ||
+      host.endsWith(".dashscope.aliyuncs.com") ||
       host.endsWith(".maas.aliyuncs.com")
     );
   } catch {
     return false;
+  }
+}
+function bailianBaseUrl(cli, region) {
+  const fallback =
+    region === "ap-southeast-1"
+      ? "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
+      : "https://dashscope.aliyuncs.com/compatible-mode/v1";
+  const raw = cli?.baseUrl;
+  if (!raw || !isBailianUrl(raw)) return fallback;
+  try {
+    const url = new URL(raw);
+    if (
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    )
+      return fallback;
+    const normalized = normalizeBaseUrl(raw);
+    if (url.pathname.replace(/\/+$/, "")) return normalized;
+    const host = url.hostname.toLowerCase();
+    return (
+      normalized + (host.startsWith("coding.") ? "/v1" : "/compatible-mode/v1")
+    );
+  } catch {
+    return fallback;
   }
 }
 // Keep an explicit choice, including a subscription or local model, across launches.
@@ -247,17 +276,26 @@ function routerModels(data) {
 function applyBailianDefaults(cfg, env = process.env, cli = readBailianCli()) {
   if (env.OPENSKY_SKIP_BAILIAN_AUTO === "1") return cfg;
   if (process.argv.some((a) => a.includes("smoke.js"))) return cfg;
-  if (cfg.provider || cfg.onboarded || availableKey(cfg, env)) return cfg;
+  if (cfg.provider || cfg.onboarded || availableKey(cfg, env)) {
+    if (
+      cli?.apiKey &&
+      cfg.provider === "custom" &&
+      isBailianUrl(cfg.customBaseUrl) &&
+      cfg.models?.custom === "qwen-vl-max"
+    )
+      return {
+        ...cfg,
+        models: { ...cfg.models, custom: BAILIAN_VISION_MODEL },
+      };
+    return cfg;
+  }
   if (!cli?.apiKey) return cfg;
   const region = cli.region || "cn-beijing";
   return {
     ...cfg,
     provider: "custom",
-    customBaseUrl:
-      region === "ap-southeast-1"
-        ? "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"
-        : "https://dashscope.aliyuncs.com/compatible-mode/v1",
-    models: { ...(cfg.models || {}), custom: "qwen-vl-max" },
+    customBaseUrl: bailianBaseUrl(cli, region),
+    models: { ...(cfg.models || {}), custom: BAILIAN_VISION_MODEL },
     language: "zh",
     onboarded: true,
     tts: {

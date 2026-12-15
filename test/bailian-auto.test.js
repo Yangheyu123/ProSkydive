@@ -44,6 +44,7 @@ test("isBailianUrl only accepts DashScope and MaaS hosts", () => {
   for (const url of [
     "https://dashscope.aliyuncs.com/compatible-mode/v1",
     "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    "https://coding.dashscope.aliyuncs.com/v1",
     "https://ws_123.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
   ])
     assert.equal(isBailianUrl(url), true, url);
@@ -108,7 +109,7 @@ test("applyBailianDefaults preconfigures VLM and TTS when unconfigured", () => {
       next.customBaseUrl,
       "https://dashscope.aliyuncs.com/compatible-mode/v1",
     );
-    assert.equal(next.models.custom, "qwen-vl-max");
+    assert.equal(next.models.custom, "qwen3-vl-plus");
     assert.equal(next.models.api, "gpt-existing");
     assert.equal(next.language, "zh");
     assert.equal(next.onboarded, true);
@@ -129,6 +130,79 @@ test("applyBailianDefaults uses the Singapore endpoint and region", () => {
       "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
     );
     assert.equal(next.tts.region, "ap-southeast-1");
+  });
+});
+
+test("applyBailianDefaults prefers a valid CLI base_url and normalizes root hosts", () => {
+  withCliConfig(
+    {
+      api_key: "sk-cli",
+      console_region: "cn-beijing",
+      base_url: "https://dashscope.aliyuncs.com",
+    },
+    () => {
+      assert.equal(
+        applyBailianDefaults({}, {}).customBaseUrl,
+        "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      );
+    },
+  );
+  withCliConfig(
+    {
+      api_key: "sk-cli",
+      console_region: "cn-beijing",
+      base_url: "https://coding.dashscope.aliyuncs.com",
+    },
+    () => {
+      assert.equal(
+        applyBailianDefaults({}, {}).customBaseUrl,
+        "https://coding.dashscope.aliyuncs.com/v1",
+      );
+    },
+  );
+  withCliConfig(
+    {
+      api_key: "sk-cli",
+      console_region: "cn-beijing",
+      base_url: "https://coding.dashscope.aliyuncs.com/v1/",
+    },
+    () => {
+      assert.equal(
+        applyBailianDefaults({}, {}).customBaseUrl,
+        "https://coding.dashscope.aliyuncs.com/v1",
+      );
+    },
+  );
+  withCliConfig(
+    {
+      api_key: "sk-cli",
+      console_region: "cn-beijing",
+      base_url: "https://gateway.example.com/v1",
+    },
+    () => {
+      assert.equal(
+        applyBailianDefaults({}, {}).customBaseUrl,
+        "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      );
+    },
+  );
+});
+
+test("applyBailianDefaults migrates the legacy auto-selected model", () => {
+  withCliConfig({ api_key: "sk-cli", console_region: "cn-beijing" }, () => {
+    const legacy = {
+      provider: "custom",
+      customBaseUrl: "https://dashscope.aliyuncs.com/compatible-mode/v1",
+      models: { custom: "qwen-vl-max" },
+      onboarded: true,
+    };
+    const next = applyBailianDefaults(legacy, {});
+    assert.equal(next.models.custom, "qwen3-vl-plus");
+    const explicit = {
+      ...legacy,
+      models: { custom: "qwen3-vl-plus" },
+    };
+    assert.deepEqual(applyBailianDefaults(explicit, {}), explicit);
   });
 });
 
