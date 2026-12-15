@@ -22,6 +22,35 @@ internal static class Program
     [DllImport("user32.dll")]
     private static extern bool SetProcessDPIAware();
 
+    [DllImport("user32.dll")]
+    private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern IntPtr OpenProcess(uint access, bool inheritHandle, uint processId);
+
+    [DllImport("kernel32.dll")]
+    private static extern bool CloseHandle(IntPtr handle);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetTokenInformation(
+        IntPtr token,
+        int infoClass,
+        out uint info,
+        uint infoLength,
+        out uint returnLength);
+
+    private static readonly IntPtr DpiAwarenessContextPerMonitorAwareV2 = new IntPtr(-4);
+    private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+    private const uint TOKEN_QUERY = 0x0008;
+    private const int TOKEN_ELEVATION = 20;
+    private const int ERROR_ACCESS_DENIED = 5;
+
     private sealed class Entry
     {
         public AutomationElement Element;
@@ -52,7 +81,7 @@ internal static class Program
     {
         try
         {
-            SetProcessDPIAware();
+            InitializeDpiAwareness();
         }
         catch (Exception)
         {
@@ -69,6 +98,24 @@ internal static class Program
             ProcessLine(line);
         }
         return 0;
+    }
+
+    private static void InitializeDpiAwareness()
+    {
+        try
+        {
+            if (SetProcessDpiAwarenessContext(DpiAwarenessContextPerMonitorAwareV2)) return;
+        }
+        catch (Exception)
+        {
+        }
+        try
+        {
+            SetProcessDPIAware();
+        }
+        catch (Exception)
+        {
+        }
     }
 
     private static void ProcessLine(string line)
@@ -164,6 +211,7 @@ internal static class Program
         result["ok"] = true;
         result["hwnd"] = hwnd.ToString(CultureInfo.InvariantCulture);
         result["title"] = title;
+        result["elevated"] = IsWindowElevated(new IntPtr(hwnd & 0xFFFFFFFFL));
         result["screenWidth"] = screenWidth;
         result["screenHeight"] = screenHeight;
         result["elements"] = elements;
@@ -335,6 +383,48 @@ internal static class Program
                 }
                 child = next;
             }
+        }
+    }
+
+    private static bool IsWindowElevated(IntPtr hwnd)
+    {
+        try
+        {
+            uint processId;
+            if (GetWindowThreadProcessId(hwnd, out processId) == 0 || processId == 0) return false;
+            return IsProcessElevated(processId);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsProcessElevated(uint processId)
+    {
+        IntPtr process = IntPtr.Zero;
+        IntPtr token = IntPtr.Zero;
+        try
+        {
+            process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, processId);
+            if (process == IntPtr.Zero)
+                return Marshal.GetLastWin32Error() == ERROR_ACCESS_DENIED;
+            if (!OpenProcessToken(process, TOKEN_QUERY, out token))
+                return Marshal.GetLastWin32Error() == ERROR_ACCESS_DENIED;
+            uint elevation;
+            uint returnLength;
+            if (!GetTokenInformation(token, TOKEN_ELEVATION, out elevation, 4, out returnLength))
+                return false;
+            return elevation != 0;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+        finally
+        {
+            if (token != IntPtr.Zero) CloseHandle(token);
+            if (process != IntPtr.Zero) CloseHandle(process);
         }
     }
 

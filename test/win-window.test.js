@@ -23,6 +23,7 @@ function createMockBackend(initial = [], config = {}) {
       maximized: spec.maximized ?? false,
       alive: spec.alive ?? true,
       ignoreClose: spec.ignoreClose ?? false,
+      elevated: spec.elevated ?? false,
     };
     windows.set(win.hwnd, win);
     if (spec.foreground) foreground = win.hwnd;
@@ -82,6 +83,14 @@ function createMockBackend(initial = [], config = {}) {
       }
       return "";
     },
+    isProcessElevated: config.detectElevated
+      ? (pid) => {
+          for (const win of windows.values()) {
+            if (win.pid === pid) return Boolean(win.elevated);
+          }
+          return false;
+        }
+      : undefined,
     isIconic(hwnd) {
       const win = windows.get(String(hwnd));
       return Boolean(win && win.minimized);
@@ -546,6 +555,66 @@ test("windowSummaryText summarizes foreground and visible windows with limit", (
   );
 });
 
+test("marks elevated processes with elevated metadata and [ADMIN/UIPI] flag", () => {
+  const { manager } = createMockBackend(
+    [
+      {
+        hwnd: 1601,
+        pid: 11,
+        process: "admin.exe",
+        title: "Admin Tool",
+        foreground: true,
+        maximized: true,
+        elevated: true,
+      },
+      { hwnd: 1602, pid: 12, process: "normal.exe", title: "Normal Tool" },
+    ],
+    { detectElevated: true },
+  );
+  const list = manager.listWindows();
+  assert.equal(list[0].elevated, true);
+  assert.equal(list[1].elevated, false);
+  const text = manager.windowSummaryText(5);
+  assert.match(text, /\[ADMIN\/UIPI\]/);
+  assert.match(
+    text,
+    /1\. "Admin Tool"[^\n]*\[foreground, maximized\] \| \[ADMIN\/UIPI\]/,
+  );
+  assert.doesNotMatch(text.slice(text.indexOf("2.")), /ADMIN\/UIPI/);
+
+  const nonElevated = createMockBackend(
+    [
+      {
+        hwnd: 1603,
+        pid: 13,
+        process: "app.exe",
+        title: "Plain",
+        foreground: true,
+      },
+    ],
+    { detectElevated: true },
+  );
+  const plainList = nonElevated.manager.listWindows();
+  assert.equal(plainList[0].elevated, false);
+  assert.doesNotMatch(nonElevated.manager.windowSummaryText(), /ADMIN\/UIPI/);
+});
+
+test("omits elevated metadata when backend does not expose isProcessElevated", () => {
+  const { manager } = createMockBackend([
+    {
+      hwnd: 1604,
+      pid: 14,
+      process: "app.exe",
+      title: "Plain",
+      foreground: true,
+    },
+  ]);
+  const list = manager.listWindows();
+  assert.equal("elevated" in list[0], false);
+  assert.equal(list[0].elevated, undefined);
+  assert.doesNotMatch(manager.windowSummaryText(), /ADMIN\/UIPI/);
+});
+
 test("unsupported backend degrades gracefully", async () => {
   const manager = winWindow.createWindowManager({
     supported: false,
@@ -588,6 +657,7 @@ test(
       assert.equal(typeof window.minimized, "boolean");
       assert.equal(typeof window.maximized, "boolean");
       assert.equal(typeof window.foreground, "boolean");
+      assert.equal(typeof window.elevated, "boolean");
     }
     const foreground = winWindow.foregroundWindow();
     if (foreground) {
@@ -595,6 +665,7 @@ test(
       assert.equal(typeof foreground.title, "string");
       assert.equal(typeof foreground.process, "string");
       assert.equal(foreground.foreground, true);
+      assert.equal(typeof foreground.elevated, "boolean");
     }
     const summary = winWindow.windowSummaryText(5);
     assert.equal(typeof summary, "string");

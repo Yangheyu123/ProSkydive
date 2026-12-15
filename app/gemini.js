@@ -436,7 +436,14 @@ class Gemini {
         results.push({
           id: calls[i].id,
           name: "desktop",
-          response: { output: output || "Executed" },
+          response: {
+            output:
+              typeof output === "string" && output.trim()
+                ? output
+                : output
+                  ? String(output)
+                  : "Executed",
+          },
         });
       }
       // The app already knows when an exact one-step request is complete.

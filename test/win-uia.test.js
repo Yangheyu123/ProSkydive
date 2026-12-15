@@ -270,6 +270,29 @@ test("formatElements renders compact #N lines and truncates to maxChars", () => 
   assert.equal(client.formatElements(snapshot, 20), truncated);
 });
 
+test("formatElements flags elevated snapshots with a leading [ADMIN/UIPI] header", () => {
+  const base = {
+    ok: true,
+    elements: [{ id: 1, role: "button", name: "OK", enabled: true }],
+  };
+  const normal = formatElements({ ...base, elevated: false });
+  assert.doesNotMatch(normal, /ADMIN\/UIPI/);
+  assert.match(normal, /^#1 button "OK"$/);
+  const elevated = formatElements({ ...base, elevated: true });
+  assert.match(elevated, /^\[ADMIN\/UIPI\] Elevated window: .+ administrator/);
+  assert.match(elevated, /#1 button "OK"$/);
+  assert.ok(elevated.length <= 1800);
+  const clipped = formatElements({ ...base, elevated: true }, 40);
+  assert.ok(clipped.length <= 40);
+  assert.ok(clipped.startsWith("[ADMIN/UIPI]"));
+  const headerOnly = formatElements(
+    { ok: true, elevated: true, elements: [] },
+    1800,
+  );
+  assert.match(headerOnly, /^\[ADMIN\/UIPI\]/);
+  assert.equal(headerOnly.split("\n").length, 1);
+});
+
 test("degrades gracefully on non-Windows platforms and compile failures", async () => {
   let spawnCalls = 0;
   const spawn = () => {
@@ -322,6 +345,7 @@ test(
       assert.equal(snapshot.ok, true, JSON.stringify(snapshot));
       assert.equal(typeof snapshot.hwnd, "string");
       assert.ok(snapshot.screenWidth > 0 && snapshot.screenHeight > 0);
+      assert.equal(typeof snapshot.elevated, "boolean");
       assert.ok(Array.isArray(snapshot.elements));
       for (const element of snapshot.elements) {
         assert.ok(Number.isInteger(element.id) && element.id >= 1);

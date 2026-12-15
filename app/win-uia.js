@@ -35,6 +35,13 @@ function formatElements(snapshot, maxChars = 1800) {
   if (!Number.isFinite(maxChars) || maxChars <= 0) return "";
   const lines = [];
   let total = 0;
+  if (snapshot.elevated === true) {
+    const header =
+      "[ADMIN/UIPI] Elevated window: interactions may require an administrator-privileged helper.";
+    const clipped = header.slice(0, maxChars);
+    lines.push(clipped);
+    total += clipped.length;
+  }
   for (const element of snapshot.elements) {
     if (!element || !Number.isInteger(element.id)) continue;
     const role = element.role || "control";
