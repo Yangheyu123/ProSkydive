@@ -56,6 +56,14 @@ const {
   watchMovement,
   alignWindowsPointer,
 } = require("./input-guard");
+const { closeLabelWorker } = require("./pointing");
+const { SpeechOutput } = require("./tts");
+const {
+  resolveTtsConfig,
+  readTtsKey,
+  ttsSettings,
+  saveTtsConfig,
+} = require("./tts-config");
 let visibility;
 const provider = () => config.provider || availableKey(config) || "chatgpt";
 let auth;
@@ -127,6 +135,18 @@ const ui = (name, data) =>
 const status = (text) => ui("status", text);
 const primary = () => screen.getPrimaryDisplay();
 const apiKey = () => readKey(provider(), config, safeStorage);
+const tts = new SpeechOutput({
+  getConfig: () => resolveTtsConfig(config),
+  getKey: () => readTtsKey(config, safeStorage),
+  emit: (phase, payload) => ui("tts", { phase, ...payload }),
+  onStateChange: (active) => {
+    if (active) watchEscape();
+    else if (!busy && !voice) globalShortcut.unregister("Escape");
+  },
+  onError: (err) => {
+    if (!busy && err?.message) status("TTS · " + err.message);
+  },
+});
 const permissionState = () =>
   permissions(process.platform, systemPreferences, driver.hypr);
 const updates = new Updates({
@@ -180,6 +200,7 @@ function settings() {
     platform: process.platform,
     hypr: !!driver.hypr,
     permissions: permissionState(),
+    speech: ttsSettings(config),
   };
 }
 ipcMain.handle("gatewayModels", async (_, id) => {
@@ -273,7 +294,8 @@ function watchEscape() {
         stop();
         watchEscape();
         setTimeout(() => {
-          if (!busy && !voice) globalShortcut.unregister("Escape");
+          if (!busy && !voice && !tts.active)
+            globalShortcut.unregister("Escape");
         }, 1050);
         status("Paused · Esc again to close");
       }
@@ -281,6 +303,7 @@ function watchEscape() {
     });
 }
 function cancel() {
+  tts.stop();
   disarm();
   epoch++;
   ui("cancel");
@@ -307,15 +330,16 @@ function listeningTip() {
     ? "Opensky · Sharing screen and microphone"
     : "Opensky · Listening";
 }
-function finish(message) {
+function finish(message, { speak = false } = {}) {
   visibility?.restore();
   tray?.setToolTip(voice ? listeningTip() : "Opensky");
   disarm();
   busy = false;
   status(message);
   ui("busy", false);
+  if (speak && message) tts.finish(message);
   if (!voice) {
-    globalShortcut.unregister("Escape");
+    if (!tts.active) globalShortcut.unregister("Escape");
     ui("release");
     clearTimeout(idleTimer);
     idleTimer = setTimeout(() => {
@@ -641,7 +665,7 @@ function connect() {
     cancel,
     shortcuts,
     act,
-    done: finish,
+    done: (message) => finish(message, { speak: mode !== "minicpm" }),
     preview: () => visibility?.restore(),
     error: (message) => {
       stop(message);
@@ -690,7 +714,8 @@ ipcMain.handle("getKey", (_, id) => {
     return shell.openExternal("https://platform.openai.com/api-keys");
 });
 ipcMain.handle("save", (_, prefs) => {
-  const next = saveConfig(config, prefs, safeStorage);
+  let next = saveConfig(config, prefs, safeStorage);
+  if (prefs.speech) next = saveTtsConfig(next, prefs.speech, safeStorage);
   if (prefs.provider === "openrouter") {
     const entry = routerList?.find((m) => m.id === prefs.model);
     next.routerAudio = entry?.audio ?? prefs.model === defaults.openrouter;
@@ -700,6 +725,32 @@ ipcMain.handle("save", (_, prefs) => {
   config = next;
   stop();
   return settings();
+});
+ipcMain.handle("testSpeech", async (_, draft = {}) => {
+  const previewConfig = saveTtsConfig(
+    config,
+    { ...draft, enabled: true },
+    safeStorage,
+  );
+  const key = readTtsKey(previewConfig, safeStorage);
+  if (!key)
+    throw Error("Add a Bailian API key or log in with bailian CLI first.");
+  const resolved = resolveTtsConfig(previewConfig);
+  const sample = new SpeechOutput({
+    getConfig: () => ({ ...resolved, enabled: true }),
+    getKey: () => key,
+    emit: (phase, payload) => ui("tts", { phase, ...payload }),
+    onError: (err) => {
+      if (err?.message) status("TTS · " + err.message);
+    },
+  });
+  tts.stop();
+  sample.beginTurn();
+  sample.finish("你好，阿里云百炼语音播报已经准备就绪。");
+  return true;
+});
+ipcMain.on("ttsEnded", (_, turn) => {
+  tts.onPlaybackEnded(turn);
 });
 ipcMain.on("resize", (_, h) => {
   if (bar.isDestroyed()) return;
@@ -716,9 +767,10 @@ ipcMain.on("hide", () => {
   bar.hide();
 });
 ipcMain.on("audio", (_, bytes) => {
-  if (voice) live?.audio(bytes);
+  if (voice && !tts.gating()) live?.audio(bytes);
 });
 ipcMain.handle("voice", async (_, automatic = false) => {
+  tts.stop();
   const requested = epoch;
   if (
     (["studio", "ollama", "vercel", "custom"].includes(provider()) ||
@@ -801,6 +853,7 @@ ipcMain.on("warm", () => {
 });
 ipcMain.on("command", async (_, input) => {
   if (!input.trim()) return;
+  tts.stop();
   const step = shortcuts.match(input, config.language);
   if (!step && !configured()) {
     ui("setup", input);
@@ -943,12 +996,16 @@ else
     bar.on("closed", () => {
       disarm();
       clearTimeout(clearMarks);
+      tts.close();
+      closeLabelWorker();
       live?.close();
       auth?.close();
       app.quit();
     });
   });
 app.on("will-quit", () => {
+  tts.close();
+  closeLabelWorker();
   live?.close();
   auth?.close();
   globalShortcut.unregisterAll();

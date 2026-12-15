@@ -73,8 +73,47 @@ function release() {
   cachedFrameSize = "";
   opening = null;
 }
+let speakerContext = null,
+  speakerNode = null,
+  speakerReady = null,
+  ttsPlaying = false,
+  ttsTurn = 0;
+async function ensureSpeaker(sampleRate = 24000) {
+  if (speakerNode && speakerContext && speakerContext.state !== "closed") {
+    await speakerContext.resume();
+    return speakerNode;
+  }
+  if (speakerReady) return speakerReady;
+  speakerReady = (async () => {
+    speakerContext = new AudioContext({ sampleRate });
+    await speakerContext.audioWorklet.addModule("playback.js");
+    speakerNode = new AudioWorkletNode(speakerContext, "tts-player", {
+      numberOfInputs: 0,
+      numberOfOutputs: 1,
+      outputChannelCount: [1],
+    });
+    speakerNode.port.onmessage = (e) => {
+      if (e.data?.type === "drained") {
+        ttsPlaying = false;
+        if (ttsTurn) sky.send("ttsEnded", ttsTurn);
+      }
+    };
+    speakerNode.connect(speakerContext.destination);
+    await speakerContext.resume();
+    return speakerNode;
+  })().finally(() => {
+    speakerReady = null;
+  });
+  return speakerReady;
+}
+function stopSpeaker() {
+  ttsPlaying = false;
+  ttsTurn = 0;
+  speakerNode?.port.postMessage({ type: "stop" });
+}
 function reset() {
   release();
+  stopSpeaker();
   context?.close();
   context = null;
   stream?.getTracks().forEach((t) => t.stop());
@@ -104,7 +143,7 @@ async function startVoice(automatic) {
   if (v !== version) return;
   const processor = new AudioWorkletNode(context, "pcm");
   processor.port.onmessage = (e) => {
-    if (voice) sky.send("audio", e.data);
+    if (voice && !ttsPlaying) sky.send("audio", e.data);
   };
   context
     .createMediaStreamSource(stream)
@@ -251,6 +290,32 @@ sky.on("ui", async (name, data) => {
     return;
   }
   switch (name) {
+    case "tts": {
+      const { phase, turn, chunk, sampleRate } = data || {};
+      if (phase === "start") {
+        ttsTurn = turn;
+        ttsPlaying = true;
+        ensureSpeaker(sampleRate || 24000)
+          .then((node) => node.port.postMessage({ type: "stop" }))
+          .catch(() => {
+            ttsPlaying = false;
+          });
+      } else if (phase === "audio") {
+        if (turn !== ttsTurn || !chunk) break;
+        ensureSpeaker(sampleRate || 24000)
+          .then((node) => {
+            if (turn === ttsTurn)
+              node.port.postMessage({ type: "audio", chunk });
+          })
+          .catch(() => {});
+      } else if (phase === "end") {
+        if (turn !== ttsTurn) break;
+        speakerNode?.port.postMessage({ type: "end" });
+      } else if (phase === "stop") {
+        if (!turn || turn === ttsTurn) stopSpeaker();
+      }
+      break;
+    }
     case "setup":
       input.value = data;
       refresh();
