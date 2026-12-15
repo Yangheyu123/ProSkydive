@@ -32,16 +32,17 @@ class ChatCompletions {
     try {
       if (audio && this.speech.recognize) {
         this.arm();
-        this.status("Transcribing locally…");
+        this.status("正在识别语音…");
         text = await this.speech.transcript(audio, turn.signal, pending);
         if (turn.signal.aborted) return;
-        if (!text) return this.done("Listening…");
+        if (!text) return this.done("正在聆听…");
+        this.status("听到：" + text);
         const step = this.shortcuts.match(text, this.language);
         if (step) {
           const result = await this.act(validate([step]), true);
           if (turn.signal.aborted) return;
           this.shortcuts.completed(step);
-          this.done(result || "Done · " + text);
+          this.done(result || "已完成 · " + text);
           return;
         }
         audio = null;
