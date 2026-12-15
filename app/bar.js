@@ -78,6 +78,21 @@ let speakerContext = null,
   speakerReady = null,
   ttsPlaying = false,
   ttsTurn = 0;
+async function loadWorklet(ctx, file) {
+  const url = new URL(file, location.href).href;
+  let lastError;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      await ctx.audioWorklet.addModule(url);
+      return;
+    } catch (err) {
+      lastError = err;
+      if (ctx.state === "closed" || attempt === 2) throw err;
+      await new Promise((r) => setTimeout(r, 80 * (attempt + 1)));
+    }
+  }
+  throw lastError;
+}
 async function ensureSpeaker(sampleRate = 24000) {
   if (speakerNode && speakerContext && speakerContext.state !== "closed") {
     await speakerContext.resume();
@@ -86,7 +101,7 @@ async function ensureSpeaker(sampleRate = 24000) {
   if (speakerReady) return speakerReady;
   speakerReady = (async () => {
     speakerContext = new AudioContext({ sampleRate });
-    await speakerContext.audioWorklet.addModule("playback.js");
+    await loadWorklet(speakerContext, "playback.js");
     speakerNode = new AudioWorkletNode(speakerContext, "tts-player", {
       numberOfInputs: 0,
       numberOfOutputs: 1,
@@ -139,7 +154,7 @@ async function startVoice(automatic) {
     if (stream === mic) sky.send("stop");
   };
   context = new AudioContext({ sampleRate: session.rate || 24000 });
-  await context.audioWorklet.addModule("audio.js");
+  await loadWorklet(context, "audio.js");
   if (v !== version) return;
   const processor = new AudioWorkletNode(context, "pcm");
   processor.port.onmessage = (e) => {
