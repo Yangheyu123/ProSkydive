@@ -68,6 +68,9 @@ function release() {
   display = null;
   video.srcObject = null;
   frameCanvas.width = 0;
+  cachedFrame = null;
+  cachedThumb = null;
+  cachedFrameSize = "";
   opening = null;
 }
 function reset() {
@@ -160,6 +163,45 @@ function capture() {
   return opening;
 }
 const frameCanvas = document.createElement("canvas");
+function frameEnv(name) {
+  const value = Number(globalThis.process?.env?.[name]);
+  return Number.isFinite(value) && value > 0 ? value : 0;
+}
+const frameMaxDim = Math.round(frameEnv("OPENSKY_FRAME_MAX_DIM")) || 1200;
+const rawFrameQuality = frameEnv("OPENSKY_FRAME_QUALITY");
+const frameQuality = rawFrameQuality
+  ? Math.min(1, rawFrameQuality > 1 ? rawFrameQuality / 100 : rawFrameQuality)
+  : 0.68;
+const thumbCanvas = document.createElement("canvas");
+thumbCanvas.width = 32;
+thumbCanvas.height = 18;
+const thumbContext = thumbCanvas.getContext("2d", {
+  willReadFrequently: true,
+});
+const thumbThreshold = 1.5;
+let cachedFrame = null,
+  cachedThumb = null,
+  cachedFrameSize = "";
+function frameChanged(canvas, width, height) {
+  thumbContext.drawImage(canvas, 0, 0, 32, 18);
+  const current = thumbContext.getImageData(0, 0, 32, 18).data;
+  const size = width + "x" + height;
+  if (!cachedThumb || size !== cachedFrameSize) {
+    cachedThumb = current;
+    cachedFrameSize = size;
+    return true;
+  }
+  let difference = 0;
+  for (let i = 0; i < current.length; i += 4) {
+    difference += Math.abs(current[i] - cachedThumb[i]);
+    difference += Math.abs(current[i + 1] - cachedThumb[i + 1]);
+    difference += Math.abs(current[i + 2] - cachedThumb[i + 2]);
+  }
+  const mean = difference / (32 * 18 * 3);
+  if (mean < thumbThreshold) return false;
+  cachedThumb = current;
+  return true;
+}
 async function media(kind, arg) {
   await capture();
   if (kind === "record") {
@@ -180,7 +222,7 @@ async function media(kind, arg) {
   const { videoWidth: w, videoHeight: h } = video;
   const c = kind === "crop" ? document.createElement("canvas") : frameCanvas;
   const r = kind === "crop" ? arg : { x: 0, y: 0, w: 1000, h: 1000 };
-  const scale = kind === "crop" ? 1 : Math.min(1, 1440 / Math.max(w, h));
+  const scale = kind === "crop" ? 1 : Math.min(1, frameMaxDim / Math.max(w, h));
   const width = Math.max(1, Math.round(((w * r.w) / 1000) * scale));
   const height = Math.max(1, Math.round(((h * r.h) / 1000) * scale));
   if (c.width !== width) c.width = width;
@@ -196,7 +238,11 @@ async function media(kind, arg) {
     c.width,
     c.height,
   );
-  return kind === "crop" ? c.toDataURL() : c.toDataURL("image/jpeg", 0.78);
+  if (kind === "crop") return c.toDataURL();
+  if (!frameChanged(c, width, height) && cachedFrame) return cachedFrame;
+  const data = c.toDataURL("image/jpeg", frameQuality);
+  cachedFrame = data;
+  return data;
 }
 sky.on("ui", async (name, data) => {
   if (name === "updateProgress") {
