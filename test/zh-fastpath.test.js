@@ -84,7 +84,13 @@ test("Chinese polite prefixes and suffixes are stripped without touching literal
     ["能不能帮我打开音乐吧", { action: "open", text: "music" }],
     ["请复制一下", { action: "press", text: "primary+c" }],
     ["帮我向下滚动吧", { action: "scroll", dy: 600 }],
-    ["麻烦回到顶部一下", { action: "press", text: "ctrl+home" }],
+    [
+      "麻烦回到顶部一下",
+      {
+        action: "press",
+        text: process.platform === "darwin" ? "primary+up" : "ctrl+home",
+      },
+    ],
     ["请帮我截图吧。", { action: "copy_region", x: 0, y: 0, w: 1000, h: 1000 }],
   ]) {
     const step = local(input, "zh");
