@@ -651,7 +651,7 @@ function connect() {
     }
   }
   return (live = new Client(key, {
-    prepare,
+    prepare: () => {},
     provider: mode,
     model: modelSettings(config)[mode],
     ...(mode === "custom" ? { baseUrl: config.customBaseUrl } : {}),
