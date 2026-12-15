@@ -444,6 +444,82 @@ test("BailianRealtime registers run_desktop_task alongside desktop when runTask 
   client.close();
 });
 
+test("BailianRealtime injects precision control rules into the system prompt", () => {
+  const { client, ws } = setup({
+    runTask: async () => "done",
+    preferences: "Be concise.",
+  });
+  ws.open();
+  const update = ws.types("session.update")[0];
+  assert.match(update.session.instructions, /精准操控规则/);
+  assert.match(update.session.instructions, /focus_window/);
+  assert.match(update.session.instructions, /alt\+f4/);
+  assert.match(update.session.instructions, /纯聊天/);
+  assert.match(update.session.instructions, /run_desktop_task/);
+  assert.match(update.session.instructions, /Be concise\./);
+  client.close();
+});
+
+test("BailianRealtime treats a spoken stop command as an immediate interrupt", async () => {
+  let started;
+  const ready = new Promise((resolve) => (started = resolve));
+  let resolveTask;
+  const seen = [];
+  const transcripts = [];
+  let cancels = 0;
+  const { client, ws } = setup({
+    runTask: (goal, signal) => {
+      seen.push({ goal, signal });
+      started();
+      return new Promise((resolve) => {
+        resolveTask = resolve;
+      });
+    },
+    status: () => {},
+    cancel: () => cancels++,
+    onInputTranscript: (text, final) => transcripts.push({ text, final }),
+  });
+  ws.open();
+  ws.server({ type: "session.updated", session: {} });
+  await client.voiceReady();
+  await client.ask("打开记事本");
+  ws.server({ type: "response.created", response: { id: "resp_stop_1" } });
+  ws.server({
+    type: "response.done",
+    response: {
+      id: "resp_stop_1",
+      status: "completed",
+      output: [
+        {
+          type: "function_call",
+          status: "completed",
+          call_id: "call_stop_1",
+          name: "run_desktop_task",
+          arguments: JSON.stringify({ goal: "打开记事本写一段话" }),
+        },
+      ],
+    },
+  });
+  await ready;
+  assert.equal(seen[0].signal.aborted, false);
+  const cancelsBefore = cancels;
+  ws.server({
+    type: "conversation.item.input_audio_transcription.completed",
+    transcript: "停",
+  });
+  assert.equal(seen[0].signal.aborted, true);
+  assert.equal(cancels, cancelsBefore + 1);
+  assert.deepEqual(transcripts.at(-1), { text: "停", final: true });
+  resolveTask("迟到的结果");
+  await tick();
+  await tick();
+  const outputs = ws
+    .types("conversation.item.create")
+    .filter((message) => message.item.type === "function_call_output");
+  assert.equal(outputs.length, 0);
+  client.close();
+});
+
 test("BailianRealtime delegates run_desktop_task to runTask and voices its summary", async () => {
   const seen = [];
   const done = [];

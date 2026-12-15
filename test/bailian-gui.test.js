@@ -204,6 +204,10 @@ test("BailianGuiExecutor runs an autonomous multi-step loop with only the latest
   assert.equal(requests[0].init.headers.Authorization, "Bearer " + secret);
   assert.equal(requests[0].body.model, "gui-plus");
   assert.equal(requests[0].body.tools[0].function.name, "desktop");
+  assert.match(requests[0].body.messages[0].content, /精准操控规则/);
+  assert.match(requests[0].body.messages[0].content, /focus_window/);
+  assert.match(requests[0].body.messages[0].content, /alt\+f4/);
+  assert.match(requests[0].body.messages[0].content, /Foreground/);
   assert.deepEqual(actions, [
     [{ action: "click", x: 500, y: 500 }],
     [{ action: "press", text: "primary+l" }],
@@ -320,6 +324,110 @@ for (const statusCode of [403, 404]) {
     assert.deepEqual(actions, [[{ action: "click", x: 10, y: 20 }]]);
   });
 }
+
+test("BailianGuiExecutor rejects done after only opening the browser and asks for follow-up", async () => {
+  const requests = [];
+  const actions = [];
+  const request = async (url, init) => {
+    const body = JSON.parse(init.body);
+    requests.push(body);
+    if (requests.length === 1)
+      return reply(toolCall({ action: "open", app: "browser" }, "call_open"));
+    if (requests.length === 2)
+      return reply({
+        role: "assistant",
+        content: '{"done":true,"summary":"已打开浏览器"}',
+      });
+    if (requests.length === 3)
+      return reply(
+        toolCall({ action: "press", text: "primary+l" }, "call_address"),
+      );
+    return reply({
+      role: "assistant",
+      content: '{"done":true,"summary":"已在浏览器中搜索 GitHub"}',
+    });
+  };
+  const executor = new BailianGuiExecutor({ apiKey: "key", request });
+  const result = await executor.run("打开浏览器搜索 GitHub", {
+    frame,
+    act: async (steps) => {
+      actions.push(steps);
+      return "OK: " + steps[0].action + " | Foreground: chrome";
+    },
+  });
+  assert.equal(result, "已在浏览器中搜索 GitHub");
+  assert.equal(requests.length, 4);
+  assert.deepEqual(actions, [
+    [{ action: "open", text: "browser" }],
+    [{ action: "press", text: "primary+l" }],
+  ]);
+  const third = requests[2].messages;
+  const lastUser = [...third]
+    .reverse()
+    .find((message) => message.role === "user");
+  assert.match(JSON.stringify(lastUser.content), /Browser was opened/);
+  assert.equal(
+    third.some(
+      (message) =>
+        message.role === "assistant" &&
+        /已打开浏览器/.test(message.content || ""),
+    ),
+    true,
+  );
+});
+
+test("BailianGuiExecutor stops when repeated actions make no visible change", async () => {
+  const actions = [];
+  const executor = new BailianGuiExecutor({
+    apiKey: "key",
+    request: async () =>
+      reply(toolCall({ action: "click", x: 10, y: 20 }, "call_same")),
+  });
+  const result = await executor.run("点击目标", {
+    frame,
+    act: async (steps) => {
+      actions.push(steps);
+      return "OK: click(10,20) | Foreground: chrome [screen unchanged]";
+    },
+  });
+  assert.match(result, /已停止/);
+  assert.match(result, /没有变化/);
+  assert.equal(actions.length, 2);
+});
+
+test("BailianGuiExecutor feeds recoverable action errors back for self-correction", async () => {
+  const bodies = [];
+  const actions = [];
+  const request = async (url, init) => {
+    const body = JSON.parse(init.body);
+    bodies.push(body);
+    if (bodies.length === 1)
+      return reply(toolCall({ action: "click", x: 100, y: 100 }, "call_a"));
+    if (bodies.length === 2)
+      return reply(toolCall({ action: "click", x: 200, y: 200 }, "call_b"));
+    return reply({ role: "assistant", content: "已点击目标。" });
+  };
+  const executor = new BailianGuiExecutor({ apiKey: "key", request });
+  const result = await executor.run("点击目标", {
+    frame,
+    act: async (steps) => {
+      actions.push(steps);
+      if (actions.length === 1) throw Error("temporary failure");
+      return "OK: click(200,200) | Foreground: app";
+    },
+  });
+  assert.equal(result, "已点击目标。");
+  assert.equal(actions.length, 2);
+  const second = bodies[1].messages;
+  const toolMessage = second.find((message) => message.role === "tool");
+  assert.match(toolMessage.content, /FAILED: temporary failure/);
+  assert.equal(
+    second.some(
+      (message) => message.role === "assistant" && message.tool_calls,
+    ),
+    true,
+  );
+});
 
 test("BailianGuiExecutor reports errors without leaking the API key", async () => {
   const secret = "sk-do-not-leak-this";

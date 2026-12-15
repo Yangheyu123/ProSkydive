@@ -29,6 +29,11 @@ const {
   whisperLanguage,
 } = require("./languages");
 const { LocalCommands, folders, programs, validate } = require("./commands");
+const winWindow = require("./win-window");
+const uia = require("./win-uia");
+const { checkSteps } = require("./safety");
+const { formatActionResult } = require("./action-result");
+const { isStopCommand } = require("./decider");
 const Live = require("./realtime");
 const BailianRealtime = require("./bailian-realtime");
 const { BailianGuiExecutor } = require("./bailian-gui");
@@ -515,18 +520,18 @@ async function openProgram(name) {
     const browserExe =
       resolveWindowsExe("chrome.exe") || resolveWindowsExe("msedge.exe");
     if (!browserExe) {
-      await shell.openExternal("https://www.bing.com");
-      return;
+      if (name === "browser") {
+        await shell.openExternal("https://www.bing.com");
+        return;
+      }
+      throw Error("Could not find " + target);
     }
     const args = ["--start-maximized"];
     if (name === "browser") args.push(target);
     await spawnDetached(browserExe, args);
   } else if (target.endsWith(".exe")) {
     const resolved = resolveWindowsExe(target);
-    if (!resolved) {
-      await shell.openExternal("https://www.bing.com");
-      return;
-    }
+    if (!resolved) throw Error("Could not find " + target);
     await spawnDetached(resolved, []);
   } else await shell.openExternal(target);
 }
@@ -540,10 +545,23 @@ async function act(steps, localOnly = false) {
   if (process.platform === "win32") await delay(35);
   if (token !== epoch) throw Error("Cancelled");
   if (!localOnly) shortcuts.reset();
+  const validated = validate(steps);
+  const gate = checkSteps(validated);
+  if (!gate.allowed) {
+    status("已拦截高危操作");
+    return formatActionResult({
+      ok: false,
+      steps: validated,
+      error: gate.reason,
+      foreground:
+        process.platform === "win32" ? winWindow.foregroundWindow() : null,
+    });
+  }
   const bounds = driver.hypr ? await driver.monitor() : primary().bounds;
   const mode = pointerMode(config.pointerMode);
   let last = await cursor(),
-    result = "";
+    result = "",
+    listedWindows;
   const check = async () => {
     const current = await cursor();
     if (token !== epoch) throw Error("Cancelled");
@@ -555,16 +573,164 @@ async function act(steps, localOnly = false) {
       throw Error("Paused · You took control");
     return current;
   };
-  for (const s of validate(steps)) {
+  const clickNorm = async (norm) => {
+    const nx = norm.x + norm.w / 2;
+    const ny = norm.y + norm.h / 2;
+    const p = {
+      x:
+        bounds.x +
+        Math.min(
+          bounds.width - 1,
+          Math.max(0, Math.round((nx * bounds.width) / 1000)),
+        ),
+      y:
+        bounds.y +
+        Math.min(
+          bounds.height - 1,
+          Math.max(0, Math.round((ny * bounds.height) / 1000)),
+        ),
+    };
+    const start = last;
+    const frames = config.slow ? 16 : 1;
+    for (let i = 1; i <= frames; i++) {
+      await check();
+      last = {
+        x: Math.round(start.x + ((p.x - start.x) * i) / frames),
+        y: Math.round(start.y + ((p.y - start.y) * i) / frames),
+      };
+      await driver.move(
+        mac || driver.hypr ? last : screen.dipToScreenPoint(last),
+      );
+      if (frames > 1) await delay(12);
+    }
+    await delay(15);
+    let observed = await check();
+    if (visibility.park(last)) {
+      await delay(35);
+      observed = await check();
+    }
+    if (process.platform === "win32")
+      alignWindowsPointer(last, observed, screen, driver.move);
+    await driver.click(last, "left", 1);
+  };
+  for (const s of validated) {
     const a = s.action;
     if (token !== epoch) throw Error("Cancelled");
-    const pointerInput = a.includes("click") || a === "scroll";
+    const pointerInput = [
+      "click",
+      "right_click",
+      "double_click",
+      "scroll",
+    ].includes(a);
     let observed;
     if (!["label", "line", "box", "open", "record"].includes(a))
       observed = await check();
     status(a.replaceAll("_", " ") + "…");
     if (["label", "box", "line"].includes(a)) {
       mark(s);
+      continue;
+    }
+    if (a === "list_windows") {
+      if (process.platform === "win32") listedWindows = winWindow.listWindows();
+      continue;
+    }
+    if (
+      [
+        "focus_window",
+        "maximize_window",
+        "minimize_window",
+        "close_window",
+      ].includes(a)
+    ) {
+      if (process.platform === "win32") {
+        const run = {
+          focus_window: winWindow.focusWindow,
+          maximize_window: winWindow.maximizeWindow,
+          minimize_window: winWindow.minimizeWindow,
+          close_window: winWindow.closeWindow,
+        }[a];
+        const res = await run(s.text);
+        if (!res || res.ok === false) {
+          return formatActionResult({
+            ok: false,
+            steps: validated,
+            error: res?.error || "Window action failed",
+            foreground: winWindow.foregroundWindow(),
+            windows: winWindow.listWindows(),
+          });
+        }
+      }
+      if (!localOnly) await delay(config.slow ? 250 : 55);
+      continue;
+    }
+    if (a === "click_element") {
+      if (process.platform === "win32") {
+        const currentFg = winWindow.foregroundWindow();
+        const res = await uia.invoke({
+          hwnd: currentFg?.hwnd,
+          element: s.element,
+        });
+        if (!res || res.ok === false) {
+          return formatActionResult({
+            ok: false,
+            steps: validated,
+            error: res?.error || "Element action failed",
+            foreground: winWindow.foregroundWindow(),
+            windows: winWindow.listWindows(),
+          });
+        }
+        if (res.norm) {
+          mark({
+            action: "box",
+            x: res.norm.x,
+            y: res.norm.y,
+            w: res.norm.w,
+            h: res.norm.h,
+            text: "#" + s.element,
+          });
+        }
+        if (res.fallback === "click" && res.norm) await clickNorm(res.norm);
+      }
+      if (!localOnly) await delay(config.slow ? 250 : 55);
+      continue;
+    }
+    if (a === "set_text") {
+      if (process.platform === "win32") {
+        const currentFg = winWindow.foregroundWindow();
+        const res = await uia.setValue({
+          hwnd: currentFg?.hwnd,
+          element: s.element,
+          text: s.text,
+        });
+        if (!res || res.ok === false) {
+          return formatActionResult({
+            ok: false,
+            steps: validated,
+            error: res?.error || "Element action failed",
+            foreground: winWindow.foregroundWindow(),
+            windows: winWindow.listWindows(),
+          });
+        }
+        if (res.norm) {
+          mark({
+            action: "box",
+            x: res.norm.x,
+            y: res.norm.y,
+            w: res.norm.w,
+            h: res.norm.h,
+            text: "#" + s.element,
+          });
+        }
+        if (res.fallback === "type" && res.norm) {
+          await clickNorm(res.norm);
+          for (const chunk of linux ? [s.text] : s.text.match(/.{1,60}/gsu)) {
+            await check();
+            await driver.type(chunk);
+            await delay(12);
+          }
+        }
+      }
+      if (!localOnly) await delay(config.slow ? 250 : 55);
       continue;
     }
     if (a === "copy_region") {
@@ -595,7 +761,11 @@ async function act(steps, localOnly = false) {
     }
     if (a === "open") {
       await openProgram(s.text);
-      if (!localOnly) await delay(220);
+      if (!localOnly) {
+        if (process.platform === "win32")
+          await winWindow.waitForWindow(s.text, 2500);
+        else await delay(220);
+      }
       continue;
     }
     if (a === "wait") {
@@ -671,7 +841,32 @@ async function act(steps, localOnly = false) {
     }
     if (!localOnly) await delay(config.slow ? 250 : 55);
   }
-  return result;
+  if (localOnly || process.platform !== "win32") return result || "";
+  const foreground = winWindow.foregroundWindow();
+  if (foreground?.elevated) status("当前窗口为管理员权限（UIPI），需手动操作");
+  let elementsText = "";
+  let snapTimer;
+  try {
+    const snap = await Promise.race([
+      uia.snapshot({ hwnd: foreground?.hwnd, maxNodes: 80, maxDepth: 5 }),
+      new Promise((resolve) => {
+        snapTimer = setTimeout(() => resolve(null), 600);
+      }),
+    ]);
+    if (snap) elementsText = uia.formatElements(snap, 1400);
+  } catch {
+    elementsText = "";
+  } finally {
+    clearTimeout(snapTimer);
+  }
+  return formatActionResult({
+    ok: true,
+    steps: validated,
+    note: result,
+    foreground,
+    windows: listedWindows,
+    elementsText,
+  });
 }
 function configured() {
   return Boolean(config.provider || availableKey(config));
@@ -720,8 +915,11 @@ function connect() {
       ? {
           onAudio: (chunk) => {
             clearTimeout(realtimeAudioGuardTimer);
-            realtimeAudioGuardTimer = null;
             realtimeAudioGating = true;
+            realtimeAudioGuardTimer = setTimeout(() => {
+              realtimeAudioGating = false;
+              realtimeAudioGuardTimer = null;
+            }, 15000);
             if (!realtimeAudioStarted) {
               realtimeAudioStarted = true;
               realtimeAudioTurn += 1;
@@ -978,6 +1176,10 @@ ipcMain.on("warm", () => {
 });
 ipcMain.on("command", async (_, input) => {
   if (!input.trim()) return;
+  if (isStopCommand(input)) {
+    stop();
+    return;
+  }
   tts.stop();
   const step = shortcuts.match(input, config.language);
   if (!step && !configured()) {
@@ -1129,6 +1331,9 @@ else
       app.quit();
     });
   });
+app.on("before-quit", () => {
+  uia.close();
+});
 app.on("will-quit", () => {
   tts.close();
   closeLabelWorker();

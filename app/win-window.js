@@ -5,6 +5,9 @@ const SW_MINIMIZE = 6;
 const SW_RESTORE = 9;
 const DWMWA_EXTENDED_FRAME_BOUNDS = 9;
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+const TOKEN_QUERY = 0x0008;
+const TOKEN_ELEVATION = 20;
+const ERROR_ACCESS_DENIED = 5;
 
 const ALIASES = {
   browser: ["chrome.exe", "msedge.exe", "firefox.exe", "brave.exe"],
@@ -93,6 +96,13 @@ function createWin32Backend() {
   const OpenProcess = kernel32.func(
     "uintptr_t OpenProcess(uint32_t access, int inherit, uint32_t pid)",
   );
+  const advapi32 = ffi.load("advapi32.dll");
+  const OpenProcessToken = advapi32.func(
+    "int OpenProcessToken(uintptr_t process, uint32_t access, void *token)",
+  );
+  const GetTokenInformation = advapi32.func(
+    "int GetTokenInformation(uintptr_t token, int infoClass, void *info, uint32_t length, void *returnLength)",
+  );
   const QueryFullProcessImageNameW = kernel32.func(
     "int QueryFullProcessImageNameW(uintptr_t process, uint32_t flags, void *buffer, void *size)",
   );
@@ -164,6 +174,37 @@ function createWin32Backend() {
         const fullPath = pathBuffer.toString("utf16le", 0, length * 2);
         const parts = fullPath.split(/[\\/]/);
         return parts[parts.length - 1] || "";
+      } finally {
+        CloseHandle(handle);
+      }
+    },
+    isProcessElevated(pid) {
+      if (!pid || pid <= 0) return false;
+      const handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+      if (!handle) return ffi.lastError() === ERROR_ACCESS_DENIED;
+      try {
+        const tokenBuffer = Buffer.alloc(8);
+        if (!OpenProcessToken(handle, TOKEN_QUERY, tokenBuffer))
+          return ffi.lastError() === ERROR_ACCESS_DENIED;
+        const token = tokenBuffer.readBigUInt64LE(0);
+        if (!token) return false;
+        try {
+          const infoBuffer = Buffer.alloc(4);
+          const returnBuffer = Buffer.alloc(4);
+          if (
+            !GetTokenInformation(
+              token,
+              TOKEN_ELEVATION,
+              infoBuffer,
+              4,
+              returnBuffer,
+            )
+          )
+            return false;
+          return infoBuffer.readUInt32LE(0) !== 0;
+        } finally {
+          CloseHandle(token);
+        }
       } finally {
         CloseHandle(handle);
       }
@@ -247,7 +288,7 @@ function createWindowManager(ffiBackend, options = {}) {
         rect = null;
       }
     }
-    return {
+    const window = {
       hwnd: id,
       pid,
       process,
@@ -258,6 +299,16 @@ function createWindowManager(ffiBackend, options = {}) {
       maximized: Boolean(backend.isZoomed(id)),
       foreground: sameHwnd(foregroundHwnd, id),
     };
+    if (typeof backend.isProcessElevated === "function") {
+      let elevated = false;
+      try {
+        elevated = pid > 0 ? Boolean(backend.isProcessElevated(pid)) : false;
+      } catch {
+        elevated = false;
+      }
+      window.elevated = elevated;
+    }
+    return window;
   }
 
   function isSelfOverlay(window) {
@@ -298,6 +349,7 @@ function createWindowManager(ffiBackend, options = {}) {
       `rect=${rect.x},${rect.y} ${rect.width}x${rect.height}`,
     ];
     if (flags.length) parts.push(`[${flags.join(", ")}]`);
+    if (window.elevated === true) parts.push("[ADMIN/UIPI]");
     return parts.join(" | ");
   }
 

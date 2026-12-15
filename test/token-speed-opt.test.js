@@ -75,6 +75,58 @@ async function startGemini(bot) {
   return ws;
 }
 
+test("Gemini Live setup injects precision control rules into the system prompt", async (t) => {
+  const { bot } = gemini(t);
+  const ws = await startGemini(bot);
+  const text = ws.sent[0].setup.systemInstruction.parts[0].text;
+  assert.match(text, /精准操控规则/);
+  assert.match(text, /focus_window/);
+  assert.match(text, /maximize_window/);
+  assert.match(text, /close_window/);
+  assert.match(text, /list_windows/);
+  assert.match(text, /alt\+f4/);
+  assert.match(text, /Foreground/);
+  assert.match(text, /test preferences/);
+});
+
+test("Gemini Live passes structured act results through unchanged and falls back only when empty", async (t) => {
+  const structured =
+    "OK: click(100,200) | Foreground: chrome | Windows:\n- chrome";
+  const { bot } = gemini(t, "gemini", {
+    act: async () => structured,
+  });
+  const ws = await startGemini(bot);
+  await bot.ask("click");
+  ws.message({
+    toolCall: {
+      functionCalls: [{ id: "one", name: "desktop", args: { steps: label } }],
+    },
+  });
+  await flush();
+  await flush();
+  const responses = ws.sent.filter((event) => event.toolResponse);
+  assert.equal(
+    responses.at(-1).toolResponse.functionResponses[0].response.output,
+    structured,
+  );
+
+  const empty = gemini(t, "gemini", { act: async () => "" });
+  const ws2 = await startGemini(empty.bot);
+  await empty.bot.ask("click");
+  ws2.message({
+    toolCall: {
+      functionCalls: [{ id: "two", name: "desktop", args: { steps: label } }],
+    },
+  });
+  await flush();
+  await flush();
+  const emptyResponses = ws2.sent.filter((event) => event.toolResponse);
+  assert.equal(
+    emptyResponses.at(-1).toolResponse.functionResponses[0].response.output,
+    "Executed",
+  );
+});
+
 test("Gemini Live pauses idle frames and resumes on audio or speech", async (t) => {
   const { bot } = gemini(t);
   const ws = await startGemini(bot);
