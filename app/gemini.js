@@ -20,17 +20,22 @@ class ScreenStream {
     this.lastSent = -Infinity;
     this.controller = new AbortController();
   }
-  close() {
+  pause() {
+    this.continuous = false;
     clearTimeout(this.timer);
+    this.timer = null;
+  }
+  close() {
+    this.pause();
     this.controller.abort();
     this.previous = null;
   }
-  async update(inline = false) {
+  async update(inline = false, immediate = false) {
     const { signal } = this.controller;
     while (this.reading) await this.reading;
     if (signal.aborted) return;
     clearTimeout(this.timer);
-    this.reading = this.capture(signal, inline);
+    this.reading = this.capture(signal, inline, immediate);
     try {
       return await this.reading;
     } finally {
@@ -42,7 +47,7 @@ class ScreenStream {
         );
     }
   }
-  async capture(signal, inline) {
+  async capture(signal, inline, immediate) {
     let frame = await this.frame(this.continuous);
     // Gemini's ordered content and tool responses accept an inline image.
     // This keeps a new observation tied to the exact request that needs it.
@@ -53,15 +58,19 @@ class ScreenStream {
       return frame.slice(jpeg.length);
     }
     if (signal.aborted || !frame || this.previous === frame) return;
-    const wait = this.lastSent + frameInterval - performance.now();
-    if (wait > 0) {
-      // A just-completed action may still have the same view. In that case
-      // we already returned above, without holding up the tool response.
-      await delay(Math.ceil(wait), null, { signal }).catch(() => {});
-      if (signal.aborted) return;
-      frame = await this.frame(this.continuous);
+    if (!immediate && !this.continuous) return;
+    if (!immediate) {
+      const wait = this.lastSent + frameInterval - performance.now();
+      if (wait > 0) {
+        // A just-completed action may still have the same view. In that case
+        // we already returned above, without holding up the tool response.
+        await delay(Math.ceil(wait), null, { signal }).catch(() => {});
+        if (signal.aborted) return;
+        frame = await this.frame(this.continuous);
+      }
     }
     if (signal.aborted || !frame || this.previous === frame) return;
+    if (!immediate && !this.continuous) return;
     if (!frame.startsWith(jpeg))
       throw Error("Gemini Live needs a JPEG screen frame.");
     this.send(frame.slice(jpeg.length));
@@ -200,10 +209,14 @@ class Gemini {
   }
   startVideo() {
     const screen = this.screen;
+    if (!screen || screen.continuous) return;
     screen.continuous = true;
     screen.update().catch((e) => {
       if (screen === this.screen) this.fail(e.message);
     });
+  }
+  resumeVideo() {
+    if (this.screen && !this.screen.continuous) this.startVideo();
   }
   audio(bytes) {
     if (this.closed || !this.ready) return;
@@ -212,7 +225,7 @@ class Gemini {
     if (!this.streaming) {
       this.streaming = true;
       this.startVideo();
-    }
+    } else this.resumeVideo();
     // Bound the backlog on a slow uplink. Acting on seconds-old input is unsafe.
     if (this.ws.bufferedAmount > 1024 * 1024)
       return this.fail("Gemini Live upload stalled. Check your connection.");
@@ -249,7 +262,8 @@ class Gemini {
     const turn = this.begin();
     await this.connect();
     if (this.turn !== turn) return;
-    const data = await this.screen.update(this.direct);
+    if (this.streaming && this.screen) this.screen.continuous = true;
+    const data = await this.screen.update(this.direct, true);
     if (this.turn !== turn) return;
     if (!this.screen.previous?.startsWith(jpeg))
       throw Error("Gemini Live needs a JPEG screen frame.");
@@ -287,7 +301,10 @@ class Gemini {
       return this.renewIfIdle();
     }
     if (e.cost != null) this.cost?.(e.cost);
-    if (e.started) this.speaking = true;
+    if (e.started) {
+      this.speaking = true;
+      this.resumeVideo();
+    }
     if (
       e.started ||
       e.interrupted ||
@@ -302,7 +319,10 @@ class Gemini {
     }
     const turn = this.turn;
     // Never let a frame, a greeting or a late response initiate desktop input.
-    if (!turn) return;
+    if (!turn) {
+      if (e.done) this.screen?.pause();
+      return;
+    }
     if (e.transcript && this.streaming) this.expect(turn, e.transcript);
     if (e.delta) {
       turn.reply += e.delta;
@@ -326,6 +346,7 @@ class Gemini {
       turn.controller.abort();
       this.turn = null;
       clearTimeout(this.timer);
+      this.screen?.pause();
       this.done(turn.reply.trim() || "Done");
       this.renewIfIdle();
     }
@@ -421,7 +442,8 @@ class Gemini {
         return;
       }
       this.arm();
-      const data = await this.screen.update(this.direct);
+      if (this.streaming) this.screen.continuous = true;
+      const data = await this.screen.update(this.direct, true);
       if (this.turn !== turn) return;
       turn.pending = null;
       this.deadline(turn);
@@ -440,15 +462,24 @@ class Gemini {
     this.done("Listening…");
   }
   interrupt() {
+    const active = !!(this.turn || this.speaking);
     this.turn?.controller.abort();
     this.cancel();
-    if (this.turn || this.speaking) {
-      this.turn = null;
-      this.speaking = false;
-      this.handle = null;
-      this.disconnect();
-      if (this.streaming) this.connect().catch((e) => this.fail(e.message));
+    this.screen?.pause();
+    clearTimeout(this.timer);
+    if (!active) return;
+    this.turn = null;
+    this.speaking = false;
+    // Keep an established session and socket alive. Reconnecting here added
+    // seconds of handshake latency just to interrupt a local turn.
+    if (this.ws?.readyState === 1 && this.ready) {
+      const signal = this.wire.cancel?.();
+      if (signal) this.send(signal);
+      return;
     }
+    this.handle = null;
+    this.disconnect();
+    if (this.streaming) this.connect().catch((e) => this.fail(e.message));
   }
   disconnect() {
     clearTimeout(this.timeout);

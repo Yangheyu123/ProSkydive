@@ -123,6 +123,7 @@ function router(key, model, preferences) {
       },
     }),
     audio: (audio) => ({ type: "input_audio_buffer.append", audio }),
+    cancel: () => ({ type: "response.cancel" }),
     image: (data) =>
       message({
         type: "input_image",

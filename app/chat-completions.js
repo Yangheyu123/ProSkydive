@@ -94,26 +94,44 @@ class ChatCompletions {
             ...this.options?.(),
           }),
         });
-        if (!res.ok)
+        if (!res.ok) {
+          const friendly = {
+            401: "Check your " + label + " API key.",
+            402: label + " needs more credits.",
+            429: label + " rate limit reached. Try again shortly.",
+          }[res.status];
+          if (friendly) throw Error(friendly);
+          let detail = "";
+          try {
+            const body = await res.json();
+            const message =
+              body?.error?.message ??
+              (typeof body?.error === "string" ? body.error : undefined);
+            if (typeof message === "string") detail = message.slice(0, 160);
+          } catch {}
           throw Error(
-            {
-              401: "Check your " + label + " API key.",
-              402: label + " needs more credits.",
-              429: label + " rate limit reached. Try again shortly.",
-            }[res.status] ||
-              label + " returned " + res.status + ". Check model availability.",
+            label +
+              " returned " +
+              res.status +
+              (detail ? ": " + detail : ". Check model availability."),
           );
-        const message = (await res.json()).choices?.[0]?.message;
+        }
+        const raw = (await res.json()).choices?.[0]?.message;
         if (turn.signal.aborted) return;
-        if (!message) throw Error("No response from " + label + ".");
+        if (!raw) throw Error("No response from " + label + ".");
+        const message = {
+          role: "assistant",
+          content: raw.content ?? null,
+          ...(raw.tool_calls ? { tool_calls: raw.tool_calls } : {}),
+        };
         if (!message.tool_calls?.length) {
           if (typeof message.content !== "string" || !message.content.trim())
             throw Error("No answer from this model.");
           this.history = [
             ...this.history,
             { role: "user", content: text || "Previous spoken request" },
-            { role: "assistant", content: message.content },
-          ].slice(-8);
+            message,
+          ].slice(-6);
           this.done(message.content);
           return;
         }

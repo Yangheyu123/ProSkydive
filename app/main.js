@@ -362,6 +362,15 @@ function arm() {
 let requestId = 0;
 const requests = new Map();
 ipcMain.on("result", (_, id, value, error) => requests.get(id)?.(value, error));
+function frameMaxDim() {
+  const value = Number(process.env.OPENSKY_FRAME_MAX_DIM);
+  return Number.isFinite(value) && value > 0 ? Math.round(value) : 1200;
+}
+function frameQuality() {
+  const value = Number(process.env.OPENSKY_FRAME_QUALITY);
+  if (!Number.isFinite(value) || value <= 0) return 0.68;
+  return Math.min(1, value > 1 ? value / 100 : value);
+}
 async function media(kind, arg) {
   if (driver.hypr && kind !== "record") {
     const output = await driver.monitor();
@@ -382,9 +391,15 @@ async function media(kind, arg) {
         })
         .toDataURL();
     }
-    if (Math.max(width, height) > 1440)
-      img = img.resize(width >= height ? { width: 1440 } : { height: 1440 });
-    return "data:image/jpeg;base64," + img.toJPEG(78).toString("base64");
+    const maxDim = frameMaxDim();
+    if (Math.max(width, height) > maxDim)
+      img = img.resize(
+        width >= height ? { width: maxDim } : { height: maxDim },
+      );
+    return (
+      "data:image/jpeg;base64," +
+      img.toJPEG(Math.round(frameQuality() * 100)).toString("base64")
+    );
   }
   return new Promise((resolve, reject) => {
     const id = ++requestId;

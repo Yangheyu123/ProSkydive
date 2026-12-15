@@ -7,6 +7,9 @@ class Live {
     Object.assign(this, callbacks);
     this.generation = 0;
     this.queue = [];
+    this.images = [];
+    this.pendingImages = new Set();
+    this.imageSeq = 0;
     const model = this.model || process.env.OPENSKY_MODEL || "gpt-realtime-2.1";
     this.ws = new Socket(
       "wss://api.openai.com/v1/realtime?model=" + encodeURIComponent(model),
@@ -97,9 +100,39 @@ class Live {
     const content = [{ type: "input_image", image_url: frame }];
     if (text) content.push({ type: "input_text", text });
     this.send("conversation.item.create", {
-      item: { type: "message", role: "user", content },
+      item: this.imageItem(content),
     });
     this.requestResponse(g);
+  }
+  imageItem(content) {
+    const id = "msg_img_" + ++this.imageSeq;
+    this.images.push(id);
+    this.pendingImages.add(id);
+    return { id, type: "message", role: "user", content };
+  }
+  trackImage(id) {
+    if (!id) return;
+    if (this.images.includes(id)) {
+      this.pendingImages.delete(id);
+      return;
+    }
+    const pending = this.pendingImages.values().next().value;
+    if (pending) {
+      this.pendingImages.delete(pending);
+      this.images[this.images.indexOf(pending)] = id;
+      return;
+    }
+    this.images.push(id);
+  }
+  pruneImages() {
+    if (this.images.length <= 1) return;
+    const keep = this.images.at(-1);
+    const stale = this.images.slice(0, -1);
+    this.images = [keep];
+    for (const item_id of stale) {
+      this.pendingImages.delete(item_id);
+      this.send("conversation.item.delete", { item_id });
+    }
   }
   requestResponse(g) {
     this.id = null;
@@ -119,11 +152,7 @@ class Live {
   }
   sendImage(frame) {
     this.send("conversation.item.create", {
-      item: {
-        type: "message",
-        role: "user",
-        content: [{ type: "input_image", image_url: frame }],
-      },
+      item: this.imageItem([{ type: "input_image", image_url: frame }]),
     });
   }
   // Stream audio continuously. Sample locally during speech, keeping only the
@@ -145,7 +174,7 @@ class Live {
     }
     this.refresh = setTimeout(
       () => this.prefetch(g).catch((e) => this.fail(e.message)),
-      350,
+      450,
     );
     this.refresh.unref?.();
   }
@@ -192,6 +221,12 @@ class Live {
           await this.respond(this.generation);
         }
         break;
+      case "conversation.item.created": {
+        const item = e.item;
+        if (item?.content?.some?.((part) => part.type === "input_image"))
+          this.trackImage(item.id);
+        break;
+      }
       case "response.output_item.done": {
         // Start only a complete, validated first call. Keep later calls serial
         // and wait for response.done before requesting another response.
@@ -232,6 +267,7 @@ class Live {
             e.response.status_details?.error?.message ||
               "Response interrupted.",
           );
+        this.pruneImages();
         const calls = e.response.output.filter(
           (i) => i.type === "function_call",
         );
