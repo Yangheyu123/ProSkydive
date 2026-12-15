@@ -30,6 +30,7 @@ const {
 } = require("./languages");
 const { LocalCommands, folders, programs, validate } = require("./commands");
 const Live = require("./realtime");
+const BailianRealtime = require("./bailian-realtime");
 const { Gemini } = require("./gemini");
 const LocalVision = require("./local-vision");
 const MiniCPM = require("./minicpm");
@@ -637,7 +638,10 @@ function connect() {
     throw Error(
       "Add an OpenAI API key in Settings for voice and screen requests.",
     );
+  if (mode === "bailian" && !key)
+    throw Error("请先填写阿里云百炼 API Key 或使用 bailian CLI 登录。");
   const Client = {
+    bailian: BailianRealtime,
     chatgpt: Subscription,
     api: Live,
     gemini: Gemini,
@@ -656,11 +660,38 @@ function connect() {
       settled = delay(55);
     }
   }
+  let realtimeAudioTurn = 0;
+  let realtimeAudioStarted = false;
   return (live = new Client(key, {
     prepare: () => {},
     provider: mode,
     model: modelSettings(config)[mode],
     ...(mode === "custom" ? { baseUrl: config.customBaseUrl } : {}),
+    ...(mode === "bailian"
+      ? {
+          region: resolveTtsConfig(config).region,
+          workspaceId: resolveTtsConfig(config).workspaceId,
+          onInputTranscript: (heard) => heard && status("听到：" + heard),
+          onAudio: (chunk) => {
+            if (!realtimeAudioStarted) {
+              realtimeAudioStarted = true;
+              realtimeAudioTurn += 1;
+              ui("tts", {
+                phase: "start",
+                turn: realtimeAudioTurn,
+                sampleRate: 24000,
+              });
+            }
+            ui("tts", { phase: "audio", turn: realtimeAudioTurn, chunk });
+          },
+          onAudioDone: () => {
+            if (realtimeAudioStarted) {
+              ui("tts", { phase: "end", turn: realtimeAudioTurn });
+              realtimeAudioStarted = false;
+            }
+          },
+        }
+      : {}),
     speed: config.speed,
     selected: (model) => ui("model", model),
     audioEnabled: !!config.routerAudio,
@@ -672,7 +703,8 @@ function connect() {
     cancel,
     shortcuts,
     act,
-    done: (message) => finish(message, { speak: mode !== "minicpm" }),
+    done: (message) =>
+      finish(message, { speak: mode !== "minicpm" && mode !== "bailian" }),
     preview: () => visibility?.restore(),
     error: (message) => {
       stop(message);
@@ -807,15 +839,17 @@ ipcMain.handle("voice", async (_, automatic = false) => {
     watchEscape();
     ui("busy", true);
     status(
-      provider() === "chatgpt" && !config.localVoice
-        ? "Connecting to ChatGPT…"
-        : liveModels[provider()]
-          ? "Connecting to Gemini Live…"
-          : provider() === "openrouter"
-            ? "Preparing OpenRouter…"
-            : provider() === "minicpm"
-              ? "Loading MiniCPM Live…"
-              : "Checking local Whisper…",
+      provider() === "bailian"
+        ? "正在连接阿里云百炼全双工实时通道…"
+        : provider() === "chatgpt" && !config.localVoice
+          ? "Connecting to ChatGPT…"
+          : liveModels[provider()]
+            ? "Connecting to Gemini Live…"
+            : provider() === "openrouter"
+              ? "Preparing OpenRouter…"
+              : provider() === "minicpm"
+                ? "Loading MiniCPM Live…"
+                : "Checking local Whisper…",
     );
     await client.voiceReady();
   }

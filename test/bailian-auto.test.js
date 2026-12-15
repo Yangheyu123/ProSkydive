@@ -104,7 +104,8 @@ test("applyBailianDefaults preconfigures VLM and TTS when unconfigured", () => {
       { models: { api: "gpt-existing" }, tts: { volume: 80 } },
       {},
     );
-    assert.equal(next.provider, "custom");
+    assert.equal(next.provider, "bailian");
+    assert.equal(next.models.bailian, "qwen3.8-omni-flash-realtime");
     assert.equal(
       next.customBaseUrl,
       "https://dashscope.aliyuncs.com/compatible-mode/v1",

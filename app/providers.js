@@ -3,6 +3,7 @@ const { localModel, studioId } = require("./local-services");
 const { normalizeBaseUrl } = require("./gateway-url");
 const { readBailianCli } = require("./tts-config");
 const names = {
+  bailian: "阿里云百炼全双工",
   api: "OpenAI",
   vercel: "Vercel AI Gateway",
   custom: "OpenAI-compatible API",
@@ -11,6 +12,7 @@ const names = {
   gemini: "Google Gemini",
 };
 const slots = {
+  bailian: "bailianSecret",
   api: "secret",
   vercel: "gatewaySecret",
   custom: "customSecret",
@@ -19,6 +21,7 @@ const slots = {
   gemini: "geminiSecret",
 };
 const variables = {
+  bailian: "DASHSCOPE_API_KEY",
   api: "OPENAI_API_KEY",
   vercel: "AI_GATEWAY_API_KEY",
   custom: "OPENSKY_CUSTOM_API_KEY",
@@ -27,10 +30,16 @@ const variables = {
   gemini: "GEMINI_API_KEY",
 };
 const liveModels = {
+  bailian: [
+    "qwen3.8-omni-flash-realtime",
+    "qwen3.5-omni-plus-realtime",
+    "qwen3.5-omni-flash-realtime",
+  ],
   gemini: ["gemini-4-live", "gemini-3.8-live"],
   routerlive: ["google/gemini-3.8-live"],
 };
 const defaults = {
+  bailian: liveModels.bailian[0],
   api: "gpt-realtime-2.1",
   vercel: "google/gemini-4-neon-fast",
   custom: "",
@@ -125,6 +134,7 @@ function credentials(config, env = process.env) {
       },
     ]),
   );
+  result.bailian.cli = Boolean(readBailianCli()?.apiKey);
   result.custom.envBaseUrl = customEnvRoot(env);
   result.custom.cli = Boolean(
     isBailianUrl(config.customBaseUrl) && readBailianCli()?.apiKey,
@@ -137,6 +147,8 @@ function readKey(id, config, storage, env = process.env) {
   if (variable) return env[variable];
   const value = config[slots[id]];
   if (!value) {
+    if (id === "bailian" && !env.DASHSCOPE_API_KEY)
+      return readBailianCli()?.apiKey || "";
     if (
       id === "custom" &&
       !env.OPENSKY_CUSTOM_API_KEY &&
@@ -234,7 +246,13 @@ function saveConfig(config, prefs, storage, env = process.env) {
       const secret = id === "custom" ? next.customBaseUrl + "\n" + key : key;
       next[slot] = storage.encryptString(secret).toString("base64");
     }
-    if (id !== "custom" && !env[variables[id]] && !next[slot] && !remove)
+    if (
+      id !== "custom" &&
+      !env[variables[id]] &&
+      !next[slot] &&
+      !(id === "bailian" && readBailianCli()?.apiKey) &&
+      !remove
+    )
       throw Error("Enter your " + names[id] + " API key.");
     if (remove && !key) next.autoListen = false;
   }
@@ -293,9 +311,13 @@ function applyBailianDefaults(cfg, env = process.env, cli = readBailianCli()) {
   const region = cli.region || "cn-beijing";
   return {
     ...cfg,
-    provider: "custom",
+    provider: "bailian",
     customBaseUrl: bailianBaseUrl(cli, region),
-    models: { ...(cfg.models || {}), custom: BAILIAN_VISION_MODEL },
+    models: {
+      ...(cfg.models || {}),
+      bailian: defaults.bailian,
+      custom: BAILIAN_VISION_MODEL,
+    },
     language: "zh",
     onboarded: true,
     tts: {
