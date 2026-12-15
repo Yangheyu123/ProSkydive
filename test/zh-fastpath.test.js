@@ -73,6 +73,29 @@ test("Chinese zero-token commands cover scroll, open, tabs and editing", () => {
   assert.deepEqual(local("点击", "zh"), { action: "click" });
   assert.deepEqual(local("双击", "zh"), { action: "double_click" });
   assert.deepEqual(local("右键", "zh"), { action: "right_click" });
+  for (const [input, mac, other] of [
+    ["关闭浏览器", "primary+q", "alt+f4"],
+    ["關閉瀏覽器", "primary+q", "alt+f4"],
+    ["关掉浏览器", "primary+q", "alt+f4"],
+    ["关闭窗口", "primary+w", "alt+f4"],
+    ["关闭当前窗口", "primary+w", "alt+f4"],
+    ["最小化窗口", "primary+m", "meta+down"],
+    ["切换窗口", "primary+tab", "alt+tab"],
+  ]) {
+    for (const platform of ["darwin", "win32", "linux"]) {
+      const step = local(input, "zh", platform);
+      assert.deepEqual(
+        step,
+        { action: "press", text: platform === "darwin" ? mac : other },
+        input,
+      );
+      validate([step]);
+    }
+  }
+  assert.deepEqual(local("请帮我关闭浏览器吧", "zh", "win32"), {
+    action: "press",
+    text: "alt+f4",
+  });
 });
 
 test("Chinese polite prefixes and suffixes are stripped without touching literals", () => {
@@ -124,7 +147,7 @@ test("Chinese fast path never intercepts destructive or partial requests", () =>
     "点击删除",
     "打开文件然后删除",
     "向下滚动并点击",
-    "关闭浏览器",
+    "关闭浏览器并删除",
   ])
     assert.equal(local(input, "zh"), undefined, input);
 });

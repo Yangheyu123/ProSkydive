@@ -127,13 +127,14 @@ test("a vision-only ChatGPT connection can navigate by voice without a screensho
   await bot.voiceReady();
   assert.equal(bot.hasAudio, false);
   assert.equal(bot.rate, 16000);
+  const { earlyBlocks, pauseBlocks } = bot.speech;
   for (let i = 1; i <= 3; i++) {
     push(10, true);
-    push(12);
+    push(earlyBlocks);
     await tick();
     assert.equal(signals.length, i);
     assert.equal(events.length, 2 * (i - 1));
-    push(1);
+    push(pauseBlocks - earlyBlocks);
     await tick();
   }
   assert.deepEqual(events.filter(Array.isArray), [
@@ -154,10 +155,10 @@ test("other Whisper commands go to ChatGPT as text with a fresh frame, even on a
     const { bot, events, push } = withWhisper(() => text, Mock);
     await bot.voiceReady();
     push(8, true);
-    push(12);
+    push(bot.speech.earlyBlocks);
     await tick();
     assert.deepEqual(events, []);
-    push(1);
+    push(bot.speech.pauseBlocks - bot.speech.earlyBlocks);
     await tick();
     assert.deepEqual(events, ["frame"]);
     assert.deepEqual(bot.server.messages.at(-1).p.input, [
@@ -168,17 +169,18 @@ test("other Whisper commands go to ChatGPT as text with a fresh frame, even on a
 });
 test("ChatGPT drops paused, corrected and stopped Whisper requests", async () => {
   for (const action of ["close", "interrupt"]) {
-    for (const quiet of [6, 13]) {
+    for (const quiet of ["early", "pause"]) {
       const late = Promise.withResolvers();
       const { bot, events, push, signals } = withWhisper((n) =>
         n === 1 ? "Open Chrome." : late.promise,
       );
       await bot.voiceReady();
+      const { earlyBlocks, pauseBlocks } = bot.speech;
       push(9, true);
-      push(10);
+      push(earlyBlocks + 3);
       await tick();
       push(6, true);
-      push(quiet);
+      push(quiet === "early" ? earlyBlocks : pauseBlocks);
       await tick();
       bot[action]();
       late.resolve("New tab.");
@@ -247,10 +249,12 @@ test("local speech segmentation rejects short noises and sends a WAV after pause
   const quiet = Buffer.alloc(960);
   const loud = Buffer.alloc(960, 20);
   speech.push(loud);
-  for (let i = 0; i < 30; i++) speech.push(quiet);
+  for (let i = 0; i < speech.pauseBlocks + 12; i++) speech.push(quiet);
   assert.equal(starts, 0);
   for (let i = 0; i < 10; i++) speech.push(loud);
-  for (let i = 0; i < 18; i++) speech.push(quiet);
+  for (let i = 0; i < speech.pauseBlocks - 1; i++) speech.push(quiet);
+  assert.equal(clips.length, 0);
+  speech.push(quiet);
   assert.equal(starts, 1);
   assert.equal(clips.length, 1);
   assert.equal(clips[0].toString("ascii", 0, 4), "RIFF");
@@ -274,6 +278,6 @@ test("Fast requires an advertised tier and explicit selection", async () => {
     const { bot } = client(transport, { speed });
     await bot.ask("test");
     assert.equal(bot.server.messages.at(-1).p.serviceTierForTurn, expected);
-    assert.equal(bot.speech.pauseBlocks, expected ? 13 : 18);
+    assert.equal(bot.speech.pauseBlocks, expected ? 20 : 28);
   }
 });

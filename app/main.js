@@ -475,9 +475,15 @@ async function openProgram(name) {
   else await shell.openExternal(target);
 }
 async function act(steps, localOnly = false) {
-  disarm();
-  if (!localOnly) shortcuts.reset();
   const token = epoch;
+  disarm();
+  // The command may have just been typed or clicked in the bar. Release our
+  // own focus first and let Windows settle before sampling the pointer, or
+  // the takeover check rejects every immediate action as "You took control".
+  await release();
+  if (process.platform === "win32") await delay(35);
+  if (token !== epoch) throw Error("Cancelled");
+  if (!localOnly) shortcuts.reset();
   const bounds = driver.hypr ? await driver.monitor() : primary().bounds;
   const mode = pointerMode(config.pointerMode);
   let last = await cursor(),
