@@ -472,6 +472,33 @@ function mark(s) {
     overlay.webContents.send("clear");
   }, 7000);
 }
+function resolveWindowsExe(target) {
+  if (target.toLowerCase() !== "chrome.exe") return target;
+  const candidates = [
+    path.join(
+      process.env.ProgramFiles || "C:\\Program Files",
+      "Google",
+      "Chrome",
+      "Application",
+      "chrome.exe",
+    ),
+    path.join(
+      process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)",
+      "Google",
+      "Chrome",
+      "Application",
+      "chrome.exe",
+    ),
+    path.join(
+      process.env.LOCALAPPDATA || "",
+      "Google",
+      "Chrome",
+      "Application",
+      "chrome.exe",
+    ),
+  ];
+  return candidates.find((p) => p && fs.existsSync(p)) || null;
+}
 async function openProgram(name) {
   if (folders.includes(name)) {
     const error = await shell.openPath(app.getPath(name));
@@ -481,9 +508,14 @@ async function openProgram(name) {
   if (linux) return driver.launch(name);
   const target = programs[name][mac ? 0 : 1];
   if (mac) await promisify(execFile)("/usr/bin/open", ["-a", target]);
-  else if (target.endsWith(".exe"))
+  else if (target.endsWith(".exe")) {
+    const resolved = resolveWindowsExe(target);
+    if (!resolved) {
+      await shell.openExternal("https://www.bing.com");
+      return;
+    }
     await new Promise((resolve, reject) => {
-      const child = require("node:child_process").spawn(target, [], {
+      const child = require("node:child_process").spawn(resolved, [], {
         detached: true,
         stdio: "ignore",
       });
@@ -493,7 +525,7 @@ async function openProgram(name) {
         resolve();
       });
     });
-  else await shell.openExternal(target);
+  } else await shell.openExternal(target);
 }
 async function act(steps, localOnly = false) {
   const token = epoch;
