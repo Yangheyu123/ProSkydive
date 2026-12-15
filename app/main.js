@@ -960,6 +960,26 @@ function connect() {
             return gui.run(goal, {
               frame: () => media("frame"),
               act,
+              observe: async () => {
+                if (process.platform !== "win32") return "";
+                const fg = winWindow.foregroundWindow();
+                let elementsText = "";
+                try {
+                  const snap = await Promise.race([
+                    uia.snapshot({ hwnd: fg?.hwnd, maxNodes: 80, maxDepth: 5 }),
+                    delay(600).then(() => null),
+                  ]);
+                  if (snap && snap.ok)
+                    elementsText = uia.formatElements(snap, 1400);
+                } catch {}
+                return formatActionResult({
+                  ok: true,
+                  steps: [],
+                  note: "Initial observation",
+                  foreground: fg,
+                  elementsText,
+                });
+              },
               status,
               signal,
             });
