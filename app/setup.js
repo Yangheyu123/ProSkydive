@@ -1,4 +1,5 @@
 const names = {
+  bailian: "阿里云百炼全双工",
   chatgpt: "ChatGPT",
   api: "OpenAI",
   gemini: "Google Gemini",
@@ -11,6 +12,8 @@ const names = {
   minicpm: "本地实时",
 };
 const descriptions = {
+  bailian:
+    "国内直连全双工实时音视频（Qwen-Omni-Realtime），边听边看边理解并直接执行桌面操作，自动读取 ~/.bailian/config.json 密钥，支持原生实时语音回复。",
   chatgpt:
     "使用你的 Codex 登录身份和 ChatGPT 套餐额度。选中的屏幕画面和语音片段会发送给 ChatGPT。",
   api: "OpenAI 会对 Realtime 单独计费，与 ChatGPT 分开。监听期间，音频会连同选中的屏幕画面一起流式传输给 OpenAI。",
@@ -652,6 +655,7 @@ async function save(listen) {
     cred &&
     !cred.env &&
     !cred.saved &&
+    !cred.cli &&
     !$("key").value.trim()
   ) {
     tabs("Connection");
