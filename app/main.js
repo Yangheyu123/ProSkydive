@@ -136,6 +136,24 @@ const ui = (name, data) =>
   !bar.isDestroyed() && bar.webContents.send("ui", name, data);
 const status = (text) => ui("status", text);
 const primary = () => screen.getPrimaryDisplay();
+let realtimeAudioGating = false,
+  realtimeAudioGuardTimer = null,
+  realtimeAudioTurn = 0,
+  realtimeAudioStarted = false;
+function clearRealtimeAudioGate() {
+  clearTimeout(realtimeAudioGuardTimer);
+  realtimeAudioGuardTimer = null;
+  realtimeAudioGating = false;
+  realtimeAudioStarted = false;
+}
+function finishRealtimeAudioTurn(turn) {
+  if (!realtimeAudioTurn || turn !== realtimeAudioTurn) return;
+  clearTimeout(realtimeAudioGuardTimer);
+  realtimeAudioGuardTimer = setTimeout(() => {
+    realtimeAudioGating = false;
+    realtimeAudioGuardTimer = null;
+  }, 450);
+}
 const apiKey = () => readKey(provider(), config, safeStorage);
 const tts = new SpeechOutput({
   getConfig: () => resolveTtsConfig(config),
@@ -306,6 +324,7 @@ function watchEscape() {
 }
 function cancel() {
   tts.stop();
+  clearRealtimeAudioGate();
   disarm();
   epoch++;
   ui("cancel");
@@ -660,8 +679,6 @@ function connect() {
       settled = delay(55);
     }
   }
-  let realtimeAudioTurn = 0;
-  let realtimeAudioStarted = false;
   return (live = new Client(key, {
     prepare: () => {},
     provider: mode,
@@ -673,6 +690,9 @@ function connect() {
           workspaceId: resolveTtsConfig(config).workspaceId,
           onInputTranscript: (heard) => heard && status("听到：" + heard),
           onAudio: (chunk) => {
+            clearTimeout(realtimeAudioGuardTimer);
+            realtimeAudioGuardTimer = null;
+            realtimeAudioGating = true;
             if (!realtimeAudioStarted) {
               realtimeAudioStarted = true;
               realtimeAudioTurn += 1;
@@ -730,7 +750,7 @@ function connect() {
       if (token !== epoch) return "";
       return media("frame");
     },
-    arm,
+    arm: mode === "bailian" ? () => {} : arm,
   }));
 }
 ipcMain.handle("settings", settings);
@@ -790,6 +810,7 @@ ipcMain.handle("testSpeech", async (_, draft = {}) => {
 });
 ipcMain.on("ttsEnded", (_, turn) => {
   tts.onPlaybackEnded(turn);
+  finishRealtimeAudioTurn(turn);
 });
 ipcMain.on("resize", (_, h) => {
   if (bar.isDestroyed()) return;
@@ -806,7 +827,7 @@ ipcMain.on("hide", () => {
   bar.hide();
 });
 ipcMain.on("audio", (_, bytes) => {
-  if (voice && !tts.gating()) live?.audio(bytes);
+  if (voice && !tts.gating() && !realtimeAudioGating) live?.audio(bytes);
 });
 ipcMain.handle("voice", async (_, automatic = false) => {
   tts.stop();

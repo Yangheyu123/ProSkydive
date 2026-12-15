@@ -73,7 +73,7 @@ function jpegBase64(frame) {
   const prefix = jpegPrefixes.find((item) => frame.startsWith(item));
   if (!prefix) throw Error("Bailian Realtime needs a JPEG screen frame.");
   const data = frame.slice(prefix.length);
-  if (!data || data.length > 256 * 1024)
+  if (!data || data.length > 2 * 1024 * 1024)
     throw Error("Bailian Realtime screen frame is too large or empty.");
   return data;
 }
@@ -303,7 +303,7 @@ class BailianRealtime {
     if (this.closed || g !== this.generation) return;
     this.arm?.();
     this.status?.("Looking…");
-    const frame = this.frame ? await this.frame() : "";
+    const frame = this.frame ? await this.frame(true) : "";
     if (this.closed || g !== this.generation) return;
     if (this.frame && !frame)
       throw Error("Missing Bailian Realtime screen frame.");
@@ -406,7 +406,7 @@ class BailianRealtime {
       this.sendImage(frame);
     }
     this.refresh = setTimeout(
-      () => this.prefetch(g).catch((error) => this.fail(error.message)),
+      () => this.prefetch(g).catch(() => {}),
       frameInterval,
     );
     this.refresh.unref?.();
