@@ -393,3 +393,173 @@ test("chat completions surfaces a truncated server error message", async (t) => 
   await client.ask("hello");
   assert.deepEqual(errors, ["Bailian returned 400: " + long.slice(0, 160)]);
 });
+
+test("chat completions appends the closed-loop automation prompt in flat tool mode", async (t) => {
+  const requests = [];
+  const actions = [];
+  const { client, events } = chat(t, async (_, options) => {
+    const body = JSON.parse(options.body);
+    requests.push(body);
+    if (requests.length === 1)
+      return Response.json({
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: null,
+              tool_calls: [
+                {
+                  id: "call-open",
+                  type: "function",
+                  function: {
+                    name: "desktop",
+                    arguments: JSON.stringify({
+                      action: "open",
+                      text: "browser",
+                    }),
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      });
+    if (requests.length === 2)
+      return Response.json({
+        choices: [
+          {
+            message: {
+              role: "assistant",
+              content: null,
+              tool_calls: [
+                {
+                  id: "call-focus",
+                  type: "function",
+                  function: {
+                    name: "desktop",
+                    arguments: JSON.stringify({
+                      action: "press",
+                      text: "primary+l",
+                    }),
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      });
+    return Response.json({
+      choices: [
+        { message: { role: "assistant", content: "已为你搜索今日新闻" } },
+      ],
+    });
+  });
+  client.act = async (steps) => {
+    actions.push(steps);
+    return "Executed";
+  };
+  await client.ask("我想看新闻");
+  assert.equal(requests.length, 3);
+  for (const body of requests) {
+    const system = body.messages[0].content;
+    assert.ok(system.includes(ChatCompletions.flatAutomationPrompt));
+    assert.ok(system.includes("全自动桌面执行助手"));
+    assert.ok(system.includes("绝不输入密码"));
+    assert.ok(system.includes("不运行终端命令"));
+    assert.ok(system.includes("未经用户明确确认绝不发送、支付、删除"));
+    assert.equal(body.tools[0].function.name, "desktop");
+    assert.deepEqual(body.tools[0].function.parameters.required, ["action"]);
+  }
+  assert.deepEqual(actions, [
+    [{ action: "open", text: "browser" }],
+    [{ action: "press", text: "primary+l" }],
+  ]);
+  assert.equal(
+    requests[1].messages.at(-1).content[0].text,
+    "Updated screen after your actions.",
+  );
+  assert.equal(
+    requests[2].messages.at(-1).content[0].text,
+    "Updated screen after your actions.",
+  );
+  assert.equal(requests[2].messages.at(-2).role, "tool");
+  assert.equal(requests[2].messages.at(-2).content, "Executed");
+  assert.equal(events.at(-1), "已为你搜索今日新闻");
+});
+
+test("chat completions keeps the batch tool and base prompt for non-flat models", async (t) => {
+  const requests = [];
+  class Generic extends ChatCompletions {
+    static label = "Gateway";
+    static endpoint = "https://gateway.example/v1/chat/completions";
+  }
+  const client = new Generic(
+    "test-key",
+    {
+      model: "gpt-4o",
+      preferences: "",
+      arm() {},
+      cancel() {},
+      status() {},
+      done() {},
+      error() {},
+      frame: async () => blue,
+      act: async () => "Executed",
+    },
+    async (_, options) => {
+      requests.push(JSON.parse(options.body));
+      return Response.json({
+        choices: [{ message: { role: "assistant", content: "Done" } }],
+      });
+    },
+  );
+  t.after(() => client.close());
+  await client.ask("hello");
+  assert.equal(requests.length, 1);
+  const body = requests[0];
+  assert.ok(!body.messages[0].content.includes("全自动桌面执行助手"));
+  assert.ok(
+    !body.messages[0].content.includes(ChatCompletions.flatAutomationPrompt),
+  );
+  assert.deepEqual(body.tools[0].function.parameters.required, ["steps"]);
+});
+
+test("chat completions treats DashScope URLs as flat tool mode even for other models", async (t) => {
+  const requests = [];
+  class DashScope extends ChatCompletions {
+    static label = "Bailian";
+    static endpoint =
+      "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions";
+  }
+  const client = new DashScope(
+    "test-key",
+    {
+      model: "qwen-max",
+      preferences: "",
+      arm() {},
+      cancel() {},
+      status() {},
+      done() {},
+      error() {},
+      frame: async () => blue,
+      act: async () => "Executed",
+    },
+    async (_, options) => {
+      requests.push(JSON.parse(options.body));
+      return Response.json({
+        choices: [{ message: { role: "assistant", content: "Done" } }],
+      });
+    },
+  );
+  t.after(() => client.close());
+  await client.ask("hello");
+  assert.equal(requests.length, 1);
+  assert.ok(
+    requests[0].messages[0].content.includes(
+      ChatCompletions.flatAutomationPrompt,
+    ),
+  );
+  assert.deepEqual(requests[0].tools[0].function.parameters.required, [
+    "action",
+  ]);
+});
