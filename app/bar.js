@@ -221,18 +221,18 @@ function frameEnv(name) {
   const value = Number(globalThis.process?.env?.[name]);
   return Number.isFinite(value) && value > 0 ? value : 0;
 }
-const frameMaxDim = Math.round(frameEnv("OPENSKY_FRAME_MAX_DIM")) || 1200;
+const frameMaxDim = Math.round(frameEnv("OPENSKY_FRAME_MAX_DIM")) || 1440;
 const rawFrameQuality = frameEnv("OPENSKY_FRAME_QUALITY");
 const frameQuality = rawFrameQuality
   ? Math.min(1, rawFrameQuality > 1 ? rawFrameQuality / 100 : rawFrameQuality)
-  : 0.68;
+  : 0.76;
 const thumbCanvas = document.createElement("canvas");
 thumbCanvas.width = 32;
 thumbCanvas.height = 18;
 const thumbContext = thumbCanvas.getContext("2d", {
   willReadFrequently: true,
 });
-const thumbThreshold = 1.5;
+const thumbThreshold = 0.4;
 let cachedFrame = null,
   cachedThumb = null,
   cachedFrameSize = "";
@@ -241,9 +241,7 @@ function frameChanged(canvas, width, height) {
   const current = thumbContext.getImageData(0, 0, 32, 18).data;
   const size = width + "x" + height;
   if (!cachedThumb || size !== cachedFrameSize) {
-    cachedThumb = current;
-    cachedFrameSize = size;
-    return true;
+    return { changed: true, current, size, mean: Infinity };
   }
   let difference = 0;
   for (let i = 0; i < current.length; i += 4) {
@@ -252,11 +250,9 @@ function frameChanged(canvas, width, height) {
     difference += Math.abs(current[i + 2] - cachedThumb[i + 2]);
   }
   const mean = difference / (32 * 18 * 3);
-  if (mean < thumbThreshold) return false;
-  cachedThumb = current;
-  return true;
+  return { changed: mean >= thumbThreshold, current, size, mean };
 }
-async function media(kind, arg) {
+async function media(kind, arg, options) {
   await capture();
   if (kind === "record") {
     const parts = [];
@@ -293,9 +289,17 @@ async function media(kind, arg) {
     c.height,
   );
   if (kind === "crop") return c.toDataURL();
-  if (!frameChanged(c, width, height) && cachedFrame) return cachedFrame;
+  const frame = frameChanged(c, width, height);
+  const dedupe =
+    options === true ||
+    arg === true ||
+    options?.dedupe === true ||
+    (arg && typeof arg === "object" && arg.dedupe === true);
+  if (dedupe && !frame.changed && cachedFrame) return cachedFrame;
   const data = c.toDataURL("image/jpeg", frameQuality);
   cachedFrame = data;
+  cachedThumb = frame.current;
+  cachedFrameSize = frame.size;
   return data;
 }
 sky.on("ui", async (name, data) => {
@@ -363,7 +367,11 @@ sky.on("ui", async (name, data) => {
       break;
     case "media":
       try {
-        sky.send("result", data.id, await media(data.kind, data.arg));
+        sky.send(
+          "result",
+          data.id,
+          await media(data.kind, data.arg, { dedupe: data.dedupe === true }),
+        );
       } catch (e) {
         sky.send("result", data.id, null, e.message);
       }

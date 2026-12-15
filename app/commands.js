@@ -110,8 +110,20 @@ const actions = [
   "copy_region",
   "record",
   "wait",
+  "list_windows",
+  "focus_window",
+  "maximize_window",
+  "minimize_window",
+  "close_window",
+  "click_element",
+  "set_text",
 ];
 const number = { type: "number", minimum: 0, maximum: 1000 };
+const element = {
+  type: "integer",
+  minimum: 1,
+  description: "UIA element ID (#N) from the interactive elements list.",
+};
 const maxSteps = 8;
 const tool = {
   type: "function",
@@ -148,6 +160,7 @@ const tool = {
               type: "number",
               description: "Recording length, 1–15 seconds",
             },
+            element,
           },
         },
       },
@@ -192,6 +205,7 @@ const flatTool = {
         type: "number",
         description: "Recording length, 1–15 seconds",
       },
+      element,
     },
   },
 };
@@ -307,9 +321,30 @@ function normalizeStep(raw) {
       if (Number.isFinite(n)) s[k] = n;
     }
   }
+  if (s.element != null && typeof s.element === "string") {
+    const match = /^#?\s*(\d+)$/.exec(s.element.trim());
+    if (match) s.element = Number(match[1]);
+  }
   if (s.action === "open" && typeof s.text === "string") {
     const key = s.text.trim().toLowerCase();
     s.text = appAliases[key] || key;
+  }
+  if (
+    [
+      "focus_window",
+      "maximize_window",
+      "minimize_window",
+      "close_window",
+    ].includes(s.action) &&
+    typeof s.text === "string"
+  ) {
+    s.text = s.text.trim();
+  }
+  if (s.action === "click" && s.element != null && s.x == null && s.y == null) {
+    s.action = "click_element";
+  }
+  if (s.action === "type" && s.element != null) {
+    s.action = "set_text";
   }
   if (s.action === "press" && typeof s.text === "string") {
     s.text = normalizeShortcut(s.text);
@@ -336,10 +371,26 @@ function validate(steps) {
     if (!s || !actions.includes(s.action)) throw Error("Unsupported action");
     const { action: a, x, y, w, h } = s;
     if (
-      ["open", "type", "press", "label"].includes(a) &&
+      ["open", "type", "press", "label", "set_text"].includes(a) &&
       (typeof s.text !== "string" || !s.text || s.text.length > 5000)
     )
       throw Error("Invalid text");
+    if (
+      ["focus_window", "close_window"].includes(a) &&
+      (typeof s.text !== "string" || !s.text.trim() || s.text.length > 5000)
+    )
+      throw Error("Invalid text");
+    if (
+      ["maximize_window", "minimize_window"].includes(a) &&
+      s.text != null &&
+      (typeof s.text !== "string" || s.text.length > 5000)
+    )
+      throw Error("Invalid text");
+    if (
+      ["click_element", "set_text"].includes(a) &&
+      (!Number.isInteger(s.element) || s.element < 1)
+    )
+      throw Error("Invalid element");
     if (a === "open" && !appNames.includes(s.text))
       throw Error("Unsupported app");
     if (a === "scroll" && (!Number.isInteger(s.dy) || Math.abs(s.dy) > 3000))
