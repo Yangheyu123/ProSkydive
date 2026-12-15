@@ -108,6 +108,10 @@ function validModel(id, model) {
     return !!model.trim() && /^[^\p{Cc}]{1,256}$/u.test(model);
   return /^[~a-zA-Z0-9._:/-]{1,160}$/.test(model);
 }
+function preferencesPrompt(preferences) {
+  const text = typeof preferences === "string" ? preferences.trim() : "";
+  return text ? "Preferences: " + text : "";
+}
 function saveConfig(config, prefs, storage, env = process.env) {
   const { provider: id, model, key, remove } = prefs;
   if (!Object.hasOwn(defaults, id)) throw Error("Unknown connection.");
@@ -132,7 +136,10 @@ function saveConfig(config, prefs, storage, env = process.env) {
           : ""
         : config.speed,
     language: languageCode(prefs.language ?? config.language),
-    preferences: prefs.preferences.slice(0, 3000),
+    preferences:
+      typeof prefs.preferences === "string"
+        ? prefs.preferences.slice(0, 3000)
+        : "",
     onboarded: true,
     autoListen: !!prefs.autoListen,
   };
@@ -218,6 +225,7 @@ module.exports = {
   modelSettings,
   credentials,
   readKey,
+  preferencesPrompt,
   saveConfig,
   codexModels,
   routerModels,

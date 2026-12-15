@@ -1,6 +1,7 @@
 // Look for white UI text on a colored surface. Runs only on an already
-// acquired frame, in an isolated worker. Never download the engine or model.
-const { workerData, parentPort } = require("node:worker_threads");
+// acquired frame, in a reused isolated worker. Never download the engine
+// or model.
+const { parentPort } = require("node:worker_threads");
 const { readFileSync } = require("node:fs");
 const { dirname, join } = require("node:path");
 const { gunzipSync } = require("node:zlib");
@@ -40,7 +41,8 @@ function mask({ data, width: w, height: h }) {
   }
 }
 
-async function locate() {
+let enginePromise = null;
+async function createEngine() {
   const { createOCREngine, supportsFastBuild } = await import("tesseract-wasm");
   const wasm = supportsFastBuild()
     ? "tesseract-core.wasm"
@@ -59,14 +61,44 @@ async function locate() {
       ),
     );
     engine.setVariable("tessedit_pageseg_mode", "11");
-    mask(workerData);
-    engine.loadImage(workerData);
-    return engine.getTextBoxes("word");
-  } finally {
+    return engine;
+  } catch (error) {
     engine.destroy();
+    throw error;
   }
 }
-locate().then(
-  (words) => parentPort.postMessage(words),
-  () => parentPort.postMessage([]),
-);
+function getEngine() {
+  enginePromise ??= createEngine();
+  return enginePromise;
+}
+async function resetEngine() {
+  const current = enginePromise;
+  enginePromise = null;
+  try {
+    (await current)?.destroy();
+  } catch {}
+}
+async function locate(image) {
+  const engine = await getEngine();
+  mask(image);
+  engine.loadImage(image);
+  return engine.getTextBoxes("word");
+}
+
+let queue = Promise.resolve();
+parentPort.on("message", (message) => {
+  const id = message?.id;
+  queue = queue.then(async () => {
+    try {
+      const words = await locate({
+        width: message.width,
+        height: message.height,
+        data: message.data,
+      });
+      parentPort.postMessage({ id, words });
+    } catch {
+      await resetEngine();
+      parentPort.postMessage({ id, words: [] });
+    }
+  });
+});

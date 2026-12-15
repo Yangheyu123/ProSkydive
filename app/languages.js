@@ -77,9 +77,22 @@ function normalize(text) {
 }
 // Never fuzzy-match a transcript or treat a fragment of a request as an action.
 // Keep the phrasebook limited to scroll and opening two known applications.
+const quickCommands = [
+  "up",
+  "down",
+  "calculator",
+  "browser",
+  "notes",
+  "files",
+  "downloads",
+  "settings",
+  "pictures",
+  "music",
+];
 const shortcuts = new Map();
 for (const [code, row] of Object.entries(phrases)) {
-  for (const command of ["up", "down", "calculator", "browser"]) {
+  for (const command of quickCommands) {
+    if (row[command] == null) continue;
     for (const text of [row[command]].flat()) {
       const key = normalize(text);
       const prior = shortcuts.get(key);

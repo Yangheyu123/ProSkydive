@@ -1,5 +1,6 @@
 const { LocalCommands, validate, tool } = require("./commands");
 const { instructions } = require("./realtime");
+const { preferencesPrompt } = require("./providers");
 
 const { Speech } = require("./speech");
 const {
@@ -131,6 +132,7 @@ class LocalVision {
           text.trim(),
         )?.[1];
       const studio = this.provider === "studio";
+      const preferences = preferencesPrompt(this.preferences);
       const messages = target
         ? []
         : [
@@ -138,25 +140,27 @@ class LocalVision {
               role: "system",
               content:
                 instructions +
-                ' Reply with JSON only, {"answer":"short final answer","steps":[]} or {"answer":"","steps":[{"action":"scroll","dy":600}]}. ' +
-                (studio
-                  ? "Follow this schema: " + JSON.stringify(format)
-                  : "") +
-                " Preferences: " +
-                this.preferences,
+                ' Reply with JSON only, {"answer":"short final answer","steps":[]} or {"answer":"","steps":[{"action":"scroll","dy":600}]}.' +
+                (preferences ? " " + preferences : ""),
             },
             ...this.history,
           ];
-      for (let i = 0; i < 20; i++) {
-        this.arm();
-        this.status("Looking…");
+      let verified = false;
+      const verify = async () => {
+        if (verified) return;
         if (studio) {
           if ((await studioModel(this.request, signal)) !== this.model)
             throw Error(
               "The Studio model changed. Refresh your connection in Settings.",
             );
         } else await verifyOllama(this.model, this.request, signal);
-        if (signal.aborted) return;
+        verified = true;
+      };
+      await verify();
+      if (signal.aborted) return;
+      for (let i = 0; i < 20; i++) {
+        this.arm();
+        this.status("Looking…");
         const frame = await this.frame();
         if (signal.aborted) return;
         const prompt = target

@@ -29,6 +29,36 @@ const keys = {
   "italicize selected text": "primary+i",
   "underline the selection": "primary+u",
   "underline selected text": "primary+u",
+  新标签页: "primary+t",
+  新建标签页: "primary+t",
+  新分页: "primary+t",
+  新分頁: "primary+t",
+  关闭标签页: "primary+w",
+  關閉標籤頁: "primary+w",
+  关闭当前标签页: "primary+w",
+  下一个标签页: "ctrl+tab",
+  下一個標籤頁: "ctrl+tab",
+  上一个标签页: "ctrl+shift+tab",
+  上一個標籤頁: "ctrl+shift+tab",
+  恢复标签页: "primary+shift+t",
+  恢復標籤頁: "primary+shift+t",
+  刷新页面: "primary+r",
+  重新整理頁面: "primary+r",
+  复制: "primary+c",
+  複製: "primary+c",
+  粘贴: "primary+v",
+  貼上: "primary+v",
+  全选: "primary+a",
+  全選: "primary+a",
+  撤销: "primary+z",
+  撤銷: "primary+z",
+  重做: "primary+shift+z",
+  查找: "primary+f",
+  保存: "primary+s",
+  儲存: "primary+s",
+  放大: "primary+=",
+  缩小: "primary+-",
+  縮小: "primary+-",
 };
 const navigation = {
   "go back": ["primary+[", "alt+left"],
@@ -42,12 +72,31 @@ const navigation = {
   "select to the end of the line": ["primary+shift+right", "shift+end"],
   "select previous word": ["alt+shift+left", "ctrl+shift+left"],
   "select next word": ["alt+shift+right", "ctrl+shift+right"],
+  后退: ["primary+[", "alt+left"],
+  後退: ["primary+[", "alt+left"],
+  前进: ["primary+]", "alt+right"],
+  前進: ["primary+]", "alt+right"],
+  回到顶部: ["primary+up", "ctrl+home"],
+  回到頂部: ["primary+up", "ctrl+home"],
+  滚到底部: ["primary+down", "ctrl+end"],
+  滾到底部: ["primary+down", "ctrl+end"],
+};
+const direct = {
+  点击: { action: "click" },
+  點擊: { action: "click" },
+  双击: { action: "double_click" },
+  雙擊: { action: "double_click" },
+  右键: { action: "right_click" },
+  右鍵: { action: "right_click" },
+  截图: { action: "copy_region", x: 0, y: 0, w: 1000, h: 1000 },
+  截圖: { action: "copy_region", x: 0, y: 0, w: 1000, h: 1000 },
 };
 const press = (text) => ({ action: "press", text });
 function shortcut(text, platform) {
   if (Object.hasOwn(navigation, text))
     return press(navigation[text][platform === "darwin" ? 0 : 1]);
   if (Object.hasOwn(keys, text)) return press(keys[text]);
+  if (Object.hasOwn(direct, text)) return { ...direct[text] };
   const relative =
     /^(?:go|switch) to (?:the )?((?:next|previous|last) tab)$/.exec(text);
   if (relative) return press(keys[relative[1]]);
