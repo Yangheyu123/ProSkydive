@@ -260,11 +260,12 @@ test("voice preparation overlaps the pause without submitting partial speech", (
   const push = (count, level) => {
     for (let i = 0; i < count; i++) speech.push(Buffer.alloc(960, level));
   };
+  const pause = speech.pauseBlocks;
   push(12, 40);
-  push(11, 0);
+  push(pause - 7, 0);
   assert.deepEqual(events, ["start", "prepare"]);
   push(5, 40);
-  push(17, 0);
+  push(pause - 1, 0);
   assert(!events.includes("submit"));
   push(1, 0);
   assert.equal(events.at(-1), "submit");

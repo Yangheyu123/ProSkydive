@@ -7,7 +7,7 @@ const programs = {
   calculator: ["Calculator", "calc.exe"],
   notes: ["Notes", "notepad.exe"],
   files: ["Finder", "explorer.exe"],
-  browser: ["Safari", "https://www.google.com"],
+  browser: ["Safari", "https://www.bing.com"],
   settings: ["System Settings", "ms-settings:"],
   music: ["Music", "spotify:"],
   camera: ["Photo Booth", "microsoft.windows.camera:"],
@@ -154,6 +154,96 @@ const tool = {
     },
   },
 };
+const flatTool = {
+  type: "function",
+  name: "desktop",
+  description:
+    "Perform one desktop action. All positions and dimensions use 0 to 1000 on each axis. Inspect the new screen before the next action.",
+  parameters: {
+    type: "object",
+    additionalProperties: false,
+    required: ["action"],
+    properties: {
+      action: { type: "string", enum: actions },
+      x: {
+        type: "number",
+        minimum: 0,
+        maximum: 1000,
+        description: "Horizontal coordinate 0-1000 as a single number.",
+      },
+      y: {
+        type: "number",
+        minimum: 0,
+        maximum: 1000,
+        description: "Vertical coordinate 0-1000 as a single number.",
+      },
+      w: number,
+      h: number,
+      text: {
+        type: "string",
+        description:
+          "Literal typing, label, shortcut or app name: " + appNames.join(", "),
+      },
+      dy: {
+        type: "integer",
+        description: "Scroll amount. Positive down.",
+      },
+      seconds: {
+        type: "number",
+        description: "Recording length, 1–15 seconds",
+      },
+    },
+  },
+};
+const appAliases = {
+  浏览器: "browser",
+  "google chrome": "chrome",
+  记事本: "notepad",
+  "notepad.exe": "notepad",
+  计算器: "calculator",
+  "calc.exe": "calculator",
+  设置: "settings",
+  文件: "files",
+  下载: "downloads",
+  桌面: "desktop",
+  文档: "documents",
+  图片: "pictures",
+  视频: "videos",
+  音乐: "music",
+};
+function normalizeStep(raw) {
+  if (!raw || typeof raw !== "object") return raw;
+  const s = { ...raw };
+  if (Array.isArray(s.x) && s.x.length >= 2 && s.y == null) {
+    s.y = Number(s.x[1]);
+    s.x = Number(s.x[0]);
+  }
+  if (Array.isArray(s.y) && s.y.length >= 1) s.y = Number(s.y[0]);
+  for (const k of ["x", "y", "w", "h", "dy", "seconds"]) {
+    if (typeof s[k] === "string" && s[k].trim() !== "") {
+      const n = Number(s[k]);
+      if (Number.isFinite(n)) s[k] = n;
+    }
+  }
+  if (s.action === "open" && typeof s.text === "string") {
+    const key = s.text.trim().toLowerCase();
+    s.text = appAliases[key] || key;
+  }
+  return s;
+}
+function normalizeSteps(args) {
+  let raw = args?.steps;
+  if (typeof raw === "string") {
+    try {
+      raw = JSON.parse(raw);
+    } catch {}
+  }
+  if (Array.isArray(raw)) return raw.map(normalizeStep);
+  if (Array.isArray(args)) return args.map(normalizeStep);
+  if (args && typeof args === "object" && typeof args.action === "string")
+    return [normalizeStep(args)];
+  return raw;
+}
 function validate(steps) {
   if (!Array.isArray(steps) || !steps.length || steps.length > maxSteps)
     throw Error(`Expected 1–${maxSteps} actions`);
@@ -198,6 +288,8 @@ module.exports = {
   programs,
   folders,
   validate,
+  normalizeSteps,
   tool,
+  flatTool,
   maxSteps,
 };

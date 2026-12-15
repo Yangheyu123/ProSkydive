@@ -165,6 +165,7 @@ class Subscription {
   constructor(_, callbacks, Transport = Server) {
     Object.assign(this, callbacks);
     this.generation = 0;
+    this.transcribing = false;
     this.rate = this.localVoice ? 16000 : 24000;
     this.server = new Transport();
     this.server.onError = (message) => this.fail(message);
@@ -176,6 +177,7 @@ class Subscription {
     };
     this.speech = new Speech(
       () => {
+        if (this.transcribing) return false;
         this.interrupt();
         this.status("Listening…");
       },
@@ -211,7 +213,7 @@ class Subscription {
     this.hasAudio = model.audio;
     // Recheck the live account catalog before requesting higher usage.
     this.tier = model.tiers.find((t) => t.id === this.speed)?.id;
-    if (this.tier) this.speech.pauseBlocks = 13;
+    if (this.tier) this.speech.pauseBlocks = 20;
     this.selected?.(model.id);
     const { thread } = await this.server.request("thread/start", {
       model: model.id,
@@ -257,17 +259,22 @@ class Subscription {
     if (!this.threadId) this.status("Connecting to ChatGPT…");
     await this.ready;
     if (this.closed || g !== this.generation) return;
-    this.arm();
     if (turnController) {
+      this.transcribing = true;
       this.status("Transcribing locally…");
-      text = await this.speech.transcript(
-        audio,
-        turnController.signal,
-        pending,
-      );
+      try {
+        text = await this.speech.transcript(
+          audio,
+          turnController.signal,
+          pending,
+        );
+      } finally {
+        if (this.voiceTurn === turnController) this.transcribing = false;
+      }
       if (this.closed || g !== this.generation) return;
       this.voiceTurn = null;
       if (!text) return this.done("Listening…");
+      this.status("听到：" + text);
       const step = this.shortcuts.match(text, this.language);
       if (navigation(step)) {
         const result = await this.act(validate([step]), true);
@@ -277,6 +284,7 @@ class Subscription {
       }
       audio = null;
     }
+    this.arm();
     this.status("Looking…");
     const url = await this.frame();
     if (this.closed || g !== this.generation) return;
@@ -379,6 +387,7 @@ class Subscription {
     this.generation++;
     this.voiceTurn?.abort();
     this.voiceTurn = null;
+    this.transcribing = false;
     this.speech.reset();
     if (this.current) this.abort(this.current.id);
     this.current = null;
@@ -389,6 +398,7 @@ class Subscription {
     this.generation++;
     this.voiceTurn?.abort();
     this.voiceTurn = null;
+    this.transcribing = false;
     this.speech.reset();
     this.current = null;
     this.server.close();

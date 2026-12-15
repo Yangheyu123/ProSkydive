@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { local, LocalCommands, validate } = require("../app/commands");
+const { local, LocalCommands, programs, validate } = require("../app/commands");
 const { chord } = require("../app/linux");
 const LocalVision = require("../app/local-vision");
 const { Vercel } = require("../app/vercel");
@@ -84,6 +84,38 @@ test("navigation, selection and formatting send chords supported by each platfor
     }
   }
   assert.equal(local("tab 10"), undefined);
+});
+test("window and browser commands work locally on every platform", () => {
+  assert.equal(programs.browser[1], "https://www.bing.com");
+  for (const [input, mac, other] of [
+    ["关闭浏览器", "primary+q", "alt+f4"],
+    ["关掉浏览器", "primary+q", "alt+f4"],
+    ["关闭窗口", "primary+w", "alt+f4"],
+    ["关闭当前窗口", "primary+w", "alt+f4"],
+    ["最小化窗口", "primary+m", "meta+down"],
+    ["切换窗口", "primary+tab", "alt+tab"],
+    ["close browser", "primary+q", "alt+f4"],
+    ["close window", "primary+w", "alt+f4"],
+    ["minimize window", "primary+m", "meta+down"],
+    ["switch windows", "primary+tab", "alt+tab"],
+  ]) {
+    for (const platform of ["darwin", "win32", "linux"]) {
+      const step = local(input, "zh", platform);
+      assert.deepEqual(
+        step,
+        { action: "press", text: platform === "darwin" ? mac : other },
+        input + " on " + platform,
+      );
+      validate([step]);
+      if (platform === "linux") chord(step.text);
+    }
+  }
+  assert.deepEqual(local("请帮我关闭窗口吧", "zh", "win32"), {
+    action: "press",
+    text: "alt+f4",
+  });
+  for (const input of ["关闭浏览器并删除", "关闭窗口后清空", "切换窗口并点击"])
+    assert.equal(local(input, "zh"), undefined, input);
 });
 test("pointer actions use the current location and literals preserve punctuation", () => {
   assert.deepEqual(local("Double click."), { action: "double_click" });

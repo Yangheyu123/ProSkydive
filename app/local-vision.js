@@ -47,8 +47,10 @@ class LocalVision {
     this.request = request;
     this.history = [];
     this.rate = 16000;
+    this.transcribing = false;
     this.speech = new Speech(
       () => {
+        if (this.transcribing) return false;
         this.interrupt();
         this.status("Listening…");
       },
@@ -113,11 +115,16 @@ class LocalVision {
     const { signal } = round;
     try {
       if (audio) {
-        this.arm();
+        this.transcribing = true;
         this.status("Transcribing locally…");
-        text = await this.speech.transcript(audio, signal, pending);
+        try {
+          text = await this.speech.transcript(audio, signal, pending);
+        } finally {
+          if (this.round === round) this.transcribing = false;
+        }
         if (signal.aborted) return;
         if (!text) return this.done("Listening…");
+        this.status("听到：" + text);
         const step = this.shortcuts.match(text, this.language);
         if (step) {
           const result = await this.act(validate([step]), true);
@@ -227,11 +234,13 @@ class LocalVision {
   }
   interrupt() {
     this.round?.abort();
+    this.transcribing = false;
     this.speech.reset();
     this.cancel();
   }
   close() {
     this.round?.abort();
+    this.transcribing = false;
     this.speech.reset();
     this.history = [];
   }

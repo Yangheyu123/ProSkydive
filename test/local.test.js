@@ -148,7 +148,7 @@ test("a model change or Stop during discovery prevents screen capture", async ()
     else assert.match(events[0], /changed/);
   }
 });
-test("local speech dispatches an exact built-in after 260 ms without capturing the screen", async () => {
+test("local speech dispatches an exact built-in after the tuned pause without capturing the screen", async () => {
   const events = [],
     requests = [];
   const client = new LocalVision(
@@ -160,16 +160,21 @@ test("local speech dispatches an exact built-in after 260 ms without capturing t
       const bytes = Buffer.from(await req.body.get("file").arrayBuffer());
       assert.equal(bytes.toString("ascii", 0, 4), "RIFF");
       assert.equal(bytes.readUInt32LE(24), 16000);
-      assert.equal(bytes.readUInt32LE(40), 10 * 640);
+      assert.equal(
+        bytes.readUInt32LE(40),
+        (4 + client.speech.earlyBlocks) * 640,
+      );
       return ok({ text: " Scroll down. " });
     },
   );
+  const { earlyBlocks, pauseBlocks } = client.speech;
   for (let i = 0; i < 4; i++) client.audio(Buffer.alloc(640, 10));
-  for (let i = 0; i < 12; i++) client.audio(Buffer.alloc(640));
+  for (let i = 0; i < earlyBlocks; i++) client.audio(Buffer.alloc(640));
   await tick();
   assert.deepEqual(requests, ["http://127.0.0.1:8178/inference"]);
   assert.deepEqual(events, []);
-  client.audio(Buffer.alloc(640));
+  for (let i = 0; i < pauseBlocks - earlyBlocks; i++)
+    client.audio(Buffer.alloc(640));
   await tick();
   assert.deepEqual(requests, ["http://127.0.0.1:8178/inference"]);
   assert.deepEqual(events[0], [{ action: "scroll", dy: 600 }]);

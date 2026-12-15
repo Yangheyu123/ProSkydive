@@ -1,6 +1,13 @@
 const { Speech } = require("./speech");
 const { instructions } = require("./realtime");
-const { tool, validate, LocalCommands } = require("./commands");
+const {
+  tool,
+  flatTool,
+  validate,
+  normalizeSteps,
+  LocalCommands,
+} = require("./commands");
+const { isBailianUrl } = require("./providers");
 
 class ChatCompletions {
   constructor(key, callbacks, request = fetch) {
@@ -10,8 +17,12 @@ class ChatCompletions {
     this.request = request;
     this.history = [];
     this.rate = this.constructor.rate;
+    this.transcribing = false;
     this.speech = new Speech(
       () => {
+        // Ambient noise while the local transcript is in flight must never
+        // abort the request; only explicit stops or a new command may do that.
+        if (this.transcribing) return false;
         this.interrupt();
         this.status("Listening…");
       },
@@ -31,9 +42,15 @@ class ChatCompletions {
     this.turn = turn;
     try {
       if (audio && this.speech.recognize) {
-        this.arm();
+        // Never arm pointer/typing takeover detection while transcribing:
+        // a hand resting on the mouse would abort every local request.
+        this.transcribing = true;
         this.status("正在识别语音…");
-        text = await this.speech.transcript(audio, turn.signal, pending);
+        try {
+          text = await this.speech.transcript(audio, turn.signal, pending);
+        } finally {
+          if (this.turn === turn) this.transcribing = false;
+        }
         if (turn.signal.aborted) return;
         if (!text) return this.done("正在聆听…");
         this.status("听到：" + text);
@@ -83,14 +100,20 @@ class ChatCompletions {
             model: this.model,
             messages,
             tools: [
-              {
-                type: "function",
-                function: {
-                  name: tool.name,
-                  description: tool.description,
-                  parameters: tool.parameters,
-                },
-              },
+              (() => {
+                const activeTool =
+                  isBailianUrl(endpoint) || /qwen3-vl/i.test(this.model || "")
+                    ? flatTool
+                    : tool;
+                return {
+                  type: "function",
+                  function: {
+                    name: activeTool.name,
+                    description: activeTool.description,
+                    parameters: activeTool.parameters,
+                  },
+                };
+              })(),
             ],
             ...this.options?.(),
           }),
@@ -144,7 +167,7 @@ class ChatCompletions {
           throw Error("Unsupported tool request.");
         const call = message.tool_calls[0];
         const result = await this.act(
-          validate(JSON.parse(call.function.arguments).steps),
+          validate(normalizeSteps(JSON.parse(call.function.arguments))),
         );
         if (turn.signal.aborted) return;
         content.pop();
@@ -161,11 +184,13 @@ class ChatCompletions {
   }
   interrupt() {
     this.turn?.abort();
+    this.transcribing = false;
     this.speech.reset();
     this.cancel();
   }
   close() {
     this.turn?.abort();
+    this.transcribing = false;
     this.speech.reset();
     this.history = [];
   }

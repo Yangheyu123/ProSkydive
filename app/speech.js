@@ -23,14 +23,18 @@ function isLoud(data) {
 class Speech {
   constructor(start, submit, prepare, rate = 24000) {
     this.rate = rate;
-    this.pauseBlocks = 18;
+    // 20 ms blocks: wait long enough for natural pauses between Chinese words.
+    this.pauseBlocks = 28;
     this.prepare = prepare;
     this.start = start;
     this.submit = submit;
     this.reset();
   }
+  get earlyBlocks() {
+    return Math.max(8, this.pauseBlocks - 12);
+  }
   useLocalTranscription(recognize) {
-    this.pauseBlocks = 13;
+    this.pauseBlocks = 24;
     this.recognize = recognize;
   }
   discardTranscript() {
@@ -50,6 +54,7 @@ class Speech {
     this.attempts = 0;
     this.parts = [];
     this.loud = 0;
+    this.loudRun = 0;
     this.quiet = 0;
     this.active = false;
   }
@@ -63,29 +68,43 @@ class Speech {
       this.loud = loud ? this.loud + 1 : 0;
       if (this.loud >= 4) {
         const prefix = this.parts;
-        this.start();
+        // A false return means the caller is busy (for example transcribing)
+        // and wants this onset ignored without queuing a later submission.
+        if (this.start() === false) {
+          this.reset();
+          return;
+        }
         this.parts = prefix;
         this.active = true;
       }
     } else {
-      if (loud && this.pending) this.discardTranscript();
+      if (loud) {
+        this.loudRun++;
+        // A single noisy block at the edge of a pause must not cancel a useful
+        // transcript. Only sustained speech means the speaker continued.
+        if (this.pending && this.loudRun >= 3) this.discardTranscript();
+      } else this.loudRun = 0;
       this.quiet = loud ? 0 : this.quiet + 1;
       // Hide the bar while waiting for the end of speech. The screenshot itself
       // is still acquired at submission so a resumed sentence gets a fresh view.
-      if (this.quiet === this.pauseBlocks - 7) {
-        this.prepare?.();
-        // Only Whisper can start early. Keep every action, screenshot and
-        // remote request behind the normal end-of-speech boundary.
-        // Limit repeat work on the local server during longer dictation.
-        if (this.recognize && this.parts.length <= 150 && this.attempts < 2) {
-          this.attempts++;
-          const controller = new AbortController();
-          const clip = wave(Buffer.concat(this.parts), this.rate);
-          const result = this.recognize(clip, controller.signal).catch(
-            () => null,
-          );
-          this.pending = { controller, result };
-        }
+      if (this.quiet === this.pauseBlocks - 7) this.prepare?.();
+      // Only Whisper can start early. Keep every action, screenshot and
+      // remote request behind the normal end-of-speech boundary. Start later
+      // in the pause so brief word gaps do not launch speculative requests.
+      // Limit repeat work on the local server during longer dictation.
+      if (
+        this.recognize &&
+        this.quiet === this.earlyBlocks &&
+        this.parts.length <= 150 &&
+        this.attempts < 2
+      ) {
+        this.attempts++;
+        const controller = new AbortController();
+        const clip = wave(Buffer.concat(this.parts), this.rate);
+        const result = this.recognize(clip, controller.signal).catch(
+          () => null,
+        );
+        this.pending = { controller, result };
       }
       if (this.quiet >= this.pauseBlocks || this.parts.length >= 1500) {
         // The submitted turn now owns cancellation of the local request.
