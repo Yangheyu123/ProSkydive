@@ -473,31 +473,34 @@ function mark(s) {
   }, 7000);
 }
 function resolveWindowsExe(target) {
-  if (target.toLowerCase() !== "chrome.exe") return target;
+  const lower = target.toLowerCase();
+  if (lower !== "chrome.exe" && lower !== "msedge.exe") return target;
+  const sub =
+    lower === "chrome.exe"
+      ? ["Google", "Chrome", "Application", "chrome.exe"]
+      : ["Microsoft", "Edge", "Application", "msedge.exe"];
   const candidates = [
-    path.join(
-      process.env.ProgramFiles || "C:\\Program Files",
-      "Google",
-      "Chrome",
-      "Application",
-      "chrome.exe",
-    ),
+    path.join(process.env.ProgramFiles || "C:\\Program Files", ...sub),
     path.join(
       process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)",
-      "Google",
-      "Chrome",
-      "Application",
-      "chrome.exe",
+      ...sub,
     ),
-    path.join(
-      process.env.LOCALAPPDATA || "",
-      "Google",
-      "Chrome",
-      "Application",
-      "chrome.exe",
-    ),
+    path.join(process.env.LOCALAPPDATA || "", ...sub),
   ];
   return candidates.find((p) => p && fs.existsSync(p)) || null;
+}
+function spawnDetached(exe, args = []) {
+  return new Promise((resolve, reject) => {
+    const child = require("node:child_process").spawn(exe, args, {
+      detached: true,
+      stdio: "ignore",
+    });
+    child.once("error", reject);
+    child.once("spawn", () => {
+      child.unref();
+      resolve();
+    });
+  });
 }
 async function openProgram(name) {
   if (folders.includes(name)) {
@@ -508,23 +511,23 @@ async function openProgram(name) {
   if (linux) return driver.launch(name);
   const target = programs[name][mac ? 0 : 1];
   if (mac) await promisify(execFile)("/usr/bin/open", ["-a", target]);
-  else if (target.endsWith(".exe")) {
+  else if (name === "browser" || name === "chrome") {
+    const browserExe =
+      resolveWindowsExe("chrome.exe") || resolveWindowsExe("msedge.exe");
+    if (!browserExe) {
+      await shell.openExternal("https://www.bing.com");
+      return;
+    }
+    const args = ["--start-maximized"];
+    if (name === "browser") args.push(target);
+    await spawnDetached(browserExe, args);
+  } else if (target.endsWith(".exe")) {
     const resolved = resolveWindowsExe(target);
     if (!resolved) {
       await shell.openExternal("https://www.bing.com");
       return;
     }
-    await new Promise((resolve, reject) => {
-      const child = require("node:child_process").spawn(resolved, [], {
-        detached: true,
-        stdio: "ignore",
-      });
-      child.once("error", reject);
-      child.once("spawn", () => {
-        child.unref();
-        resolve();
-      });
-    });
+    await spawnDetached(resolved, []);
   } else await shell.openExternal(target);
 }
 async function act(steps, localOnly = false) {

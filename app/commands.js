@@ -211,6 +211,88 @@ const appAliases = {
   视频: "videos",
   音乐: "music",
 };
+const keyAliases = {
+  control: "ctrl",
+  ctl: "ctrl",
+  cmd: "primary",
+  command: "primary",
+  win: "meta",
+  windows: "meta",
+  super: "meta",
+  os: "meta",
+  gui: "meta",
+  option: "alt",
+  opt: "alt",
+  return: "enter",
+  cr: "enter",
+  esc: "escape",
+  del: "delete",
+  bs: "backspace",
+  back: "backspace",
+  spacebar: "space",
+  "space bar": "space",
+  arrowup: "up",
+  arrow_up: "up",
+  "arrow up": "up",
+  arrowdown: "down",
+  arrow_down: "down",
+  "arrow down": "down",
+  arrowleft: "left",
+  arrow_left: "left",
+  "arrow left": "left",
+  arrowright: "right",
+  arrow_right: "right",
+  "arrow right": "right",
+  pgup: "pageup",
+  page_up: "pageup",
+  "page up": "pageup",
+  prior: "pageup",
+  pgdn: "pagedown",
+  page_down: "pagedown",
+  "page down": "pagedown",
+  next: "pagedown",
+  ins: "insert",
+  caps: "capslock",
+  caps_lock: "capslock",
+  "caps lock": "capslock",
+  plus: "=",
+  equal: "=",
+  equals: "=",
+  minus: "-",
+  dash: "-",
+  hyphen: "-",
+  comma: ",",
+  period: ".",
+  dot: ".",
+  slash: "/",
+  forwardslash: "/",
+  backslash: "\\",
+  semicolon: ";",
+  quote: "'",
+  apostrophe: "'",
+  backquote: "`",
+  grave: "`",
+  tilde: "`",
+  bracketleft: "[",
+  leftbracket: "[",
+  bracketright: "]",
+  rightbracket: "]",
+};
+function normalizeShortcut(value) {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  if (trimmed === "+") return "=";
+  // Preserve trailing "+" key in chords like "ctrl++" or "primary + +".
+  const endsWithPlus = /\+\s*\+$/.test(trimmed);
+  const body = endsWithPlus ? trimmed.replace(/\+\s*\+$/, "") : trimmed;
+  const parts = body
+    .split("+")
+    .map((s) => s.trim().toLowerCase())
+    .map((k) => keyAliases[k] || k);
+  if (endsWithPlus) parts.push("=");
+  return parts.join("+");
+}
 function normalizeStep(raw) {
   if (!raw || typeof raw !== "object") return raw;
   const s = { ...raw };
@@ -228,6 +310,9 @@ function normalizeStep(raw) {
   if (s.action === "open" && typeof s.text === "string") {
     const key = s.text.trim().toLowerCase();
     s.text = appAliases[key] || key;
+  }
+  if (s.action === "press" && typeof s.text === "string") {
+    s.text = normalizeShortcut(s.text);
   }
   return s;
 }
@@ -289,6 +374,7 @@ module.exports = {
   folders,
   validate,
   normalizeSteps,
+  normalizeShortcut,
   tool,
   flatTool,
   maxSteps,
