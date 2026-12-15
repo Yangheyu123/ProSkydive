@@ -36,7 +36,7 @@
 | 升级方向 | ProSkydive 的做法 | 带来的体验 |
 | --- | --- | --- |
 | **全简体中文界面与本土化** | 界面文案、托盘菜单、引导流程、状态提示与错误信息全面简体中文化 | 无需适应英文界面，中文指令与中文回复自然衔接 |
-| **阿里云百炼生态开箱即用** | 自动读取本机 `bailian` CLI 凭据；视觉控制大脑接入 `qwen-vl-max` / `qwen3-vl-plus`；集成 **CosyVoice 实时流式 TTS** | 已有百炼 CLI 登录态即可零配置使用；回答可实时语音播报 |
+| **阿里云百炼生态开箱即用** | 自动读取本机 `bailian` CLI 凭据；视觉控制大脑接入 `qwen3-vl-plus`；集成 **CosyVoice 实时流式 TTS** | 已有百炼 CLI 登录态即可零配置使用；回答可实时语音播报 |
 | **中文零 Token 本地快路径 + 常驻 OCR** | 常见中文单步指令本地直接执行；OCR Worker 常驻复用 | 高频操作 0 Token、秒级响应；文字定位延迟显著降低 |
 | **P0 级 Token 与速度优化** | Gemini Live 空闲停帧、OpenRouter 取消 1000ms 人为节流、Realtime 旧图清理、自适应截图压缩与缩略图差分、Qwen3 推理字段兼容清洗 | 更少 Token、更低延迟、更稳定的百炼视觉模型兼容性 |
 
@@ -56,7 +56,7 @@ ProSkydive 会自动读取 `~/.bailian/config.json`，兼容 `api_key`、`apiKey
 当应用尚未配置任何模型连接、但检测到本机 `bailian` CLI 已登录时，会自动完成以下初始化：
 
 - 连接阿里云百炼 OpenAI 兼容接口（北京：`https://dashscope.aliyuncs.com/compatible-mode/v1`；新加坡：`https://dashscope-intl.aliyuncs.com/compatible-mode/v1`）；
-- 默认启用视觉控制大脑 **`qwen-vl-max`**，也可在设置中切换为 **`qwen3-vl-plus`**；
+- 默认启用视觉控制大脑 **`qwen3-vl-plus`**（支持图像理解与工具调用）；
 - 界面语言设为简体中文；
 - 默认启用 **CosyVoice 实时流式 TTS**（`cosyvoice-v3-flash` + 默认音色 `longanyang`）。
 
@@ -64,7 +64,7 @@ ProSkydive 会自动读取 `~/.bailian/config.json`，兼容 `api_key`、`apiKey
 
 #### 2.2 百炼视觉控制大脑
 
-- 支持 **`qwen-vl-max`** 与 **`qwen3-vl-plus`** 等支持图像理解与工具调用的百炼视觉模型。
+- 支持 **`qwen3-vl-plus`** 等支持图像理解与工具调用的百炼视觉模型（旧版 `qwen-vl-max` 已不可用）。
 - 通过 OpenAI 兼容的 Chat Completions 接口接入，复用同一套桌面操作工具链（打开应用、点击、输入、滚动、截图、标注等）。
 - 针对 Qwen3 系列模型返回的 `reasoning_content` 等推理字段做了**兼容清洗**：在工具调用续轮前自动剔除，避免污染对话历史或触发接口报错。
 - 对接口错误响应做友好提示与详情截断，便于定位鉴权、额度与限流问题。
@@ -160,7 +160,7 @@ ProSkydive 支持三种方式接入百炼，按推荐程度从高到低排列：
 
 1. 在本机安装并登录阿里云百炼 CLI，确保已生成 `~/.bailian/config.json`；
 2. 直接启动 ProSkydive。检测到 CLI 凭据且尚未配置其他模型连接时，会自动启用：
-   - 视觉模型：`qwen-vl-max`（可切换为 `qwen3-vl-plus`）；
+   - 视觉模型：`qwen3-vl-plus`；
    - 服务区域：读取 CLI 配置中的 `cn-beijing` 或 `ap-southeast-1`，默认北京；
    - 语音播报：`cosyvoice-v3-flash` + `longanyang` 音色，开启流式播放；
    - 界面语言：简体中文。
@@ -217,7 +217,7 @@ npm start
 3. 填写 Base URL：
    - 北京：`https://dashscope.aliyuncs.com/compatible-mode/v1`
    - 新加坡：`https://dashscope-intl.aliyuncs.com/compatible-mode/v1`
-4. 模型 ID 填写 `qwen-vl-max` 或 `qwen3-vl-plus`；
+4. 模型 ID 填写 `qwen3-vl-plus`（支持图像理解与工具调用）；
 5. 填写 API Key（若已通过 CLI 或环境变量提供，可留空由应用自动读取），保存即可。
 
 #### CosyVoice 语音播报
