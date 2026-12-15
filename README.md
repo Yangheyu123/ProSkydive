@@ -1,274 +1,364 @@
 <p align="center">
-  <a href="https://saadkamal.github.io/opensky/"><img src="docs/banner.png" width="100%" alt="Opensky — Your desktop, by voice or text."></a>
+  <img src="assets/icon.png" width="96" alt="ProSkydive 图标">
+</p>
+
+<h1 align="center">ProSkydive</h1>
+
+<p align="center">
+  <strong>用语音或文字直接操控桌面 —— 面向中文用户的 Opensky 深度定制增强版</strong>
 </p>
 
 <p align="center">
-  <a href="https://github.com/saadkamal/opensky/actions/workflows/ci.yml"><img alt="Build and test" src="https://github.com/saadkamal/opensky/actions/workflows/ci.yml/badge.svg"></a>
-  <a href="https://github.com/saadkamal/opensky/releases"><img alt="GitHub release" src="https://img.shields.io/github/v/release/saadkamal/opensky?include_prereleases&amp;color=2768ed&amp;label=download"></a>
-  <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-1767d6"></a>
-  <a href="docs/linux.md"><img alt="Omarchy setup" src="https://img.shields.io/badge/Omarchy-Hyprland-165d74"></a>
+  <a href="LICENSE"><img alt="MIT 协议" src="https://img.shields.io/badge/license-MIT-1767d6"></a>
+  <img alt="Node.js >= 22.13" src="https://img.shields.io/badge/Node.js-%3E%3D%2022.13%20%C2%B7%20%E6%8E%A8%E8%8D%9024-339933?logo=node.js&amp;logoColor=white">
+  <img alt="简体中文" src="https://img.shields.io/badge/%E7%95%8C%E9%9D%A2-%E7%AE%80%E4%BD%93%E4%B8%AD%E6%96%87-e4392f">
+  <img alt="macOS / Windows / Linux" src="https://img.shields.io/badge/%E5%B9%B3%E5%8F%B0-macOS%20%C2%B7%20Windows%20%C2%B7%20Linux-555">
 </p>
 
 <p align="center">
-  <a href="docs/languages/es.md">Español</a> ·
-  <a href="docs/languages/fr.md">Français</a> ·
-  <a href="docs/languages/de.md">Deutsch</a> ·
-  <a href="docs/languages/pt-BR.md">Português</a> ·
-  <a href="docs/languages/ar.md">العربية</a> ·
-  <a href="docs/languages/sw.md">Kiswahili</a> ·
-  <a href="docs/languages/hi.md">हिन्दी</a> ·
-  <a href="docs/languages/bn.md">বাংলা</a> ·
-  <a href="docs/languages/zh.md">简体中文</a> ·
-  <a href="docs/languages/ja.md">日本語</a> ·
-  <a href="docs/languages/ko.md">한국어</a> ·
-  <a href="docs/languages/README.md"><strong>All languages →</strong></a>
+  <a href="#核心升级">核心升级</a> ·
+  <a href="#环境要求">环境要求</a> ·
+  <a href="#从源码快速启动">快速启动</a> ·
+  <a href="#阿里云百炼一键接入">百炼接入</a> ·
+  <a href="#本地-whisper-语音输入配置">Whisper 配置</a> ·
+  <a href="#常用中文零-token-指令速查表">中文指令</a> ·
+  <a href="#开源协议与致谢">开源协议</a>
 </p>
 
-<p align="center">
-  <a href="#download">Download</a> ·
-  <a href="https://saadkamal.github.io/opensky/#demo">Shopping demo</a> ·
-  <a href="https://saadkamal.github.io/opensky/#stargazing">Desktop demo</a> ·
-  <a href="#quick-start">Quick start</a> ·
-  <a href="#inside-opensky">Screenshots</a> ·
-  <a href="#how-fast-is-it">Latency</a> ·
-  <a href="https://saadkamal.github.io/opensky/inside-opensky/">Engineering blog</a> ·
-  <a href="#choose-a-connection">Models</a> ·
-  <a href="#what-does-it-cost">Costs</a> ·
-  <a href="docs/linux.md">Omarchy</a> ·
-  <a href="CONTRIBUTING.md">Contribute</a>
-</p>
+---
 
-# An open-source alternative to [OpenAI Skydive](https://openai.com/index/meet-skydive/)
+**ProSkydive** 是基于开源项目 [saadkamal/opensky](https://github.com/saadkamal/opensky)（MIT 协议）深度定制增强的桌面智能体。它可以听懂你的中文语音或文字指令，替你打开应用、点击按钮、滚动页面、输入文字，并在多个窗口之间协同完成操作。
 
-**Opensky lets you control your desktop by voice or text on macOS, Windows and Linux.**
+上游 Opensky 已经证明了“用公开模型 API 也能做出响应迅速的桌面副驾驶”。ProSkydive 在此基础上，围绕**中文体验、阿里云百炼生态、本地零 Token 快路径和端到端响应速度**做了系统级重写与增强，让中文用户真正可以开箱即用。
 
-On a video call with an unfamiliar toolbar? Try **“Point to the mute button.”** Browsing a gallery? Try **“Download the one with the rings.”** Opensky can open apps, click, type and work across windows.
+## 核心升级
 
-What caught my eye in [OpenAI’s Skydive demo](https://openai.com/index/meet-skydive/) was the speed. If I can find the button and click it myself before the assistant responds, I’ll just use the mouse. I started Opensky as an experiment to see how close I could get with public APIs.
-
-I built Opensky with **[GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra) in Codex**. Astra wrote the app and tests, helped me cut latency and packaged the builds for all three platforms. [You choose the model](#choose-a-connection) when you run it.
-
-## Download
-
-[Mac and Linux 0.6.2](https://github.com/saadkamal/opensky/releases/tag/v0.6.2) · [Mac and Linux SHA-256](https://github.com/saadkamal/opensky/releases/download/v0.6.2/SHA256SUMS) · [Windows 0.6.3](https://github.com/saadkamal/opensky/releases/tag/v0.6.3) · [Windows SHA-256](https://github.com/saadkamal/opensky/releases/download/v0.6.3/SHA256SUMS) · [Build from source](#build-from-source)
-
-| Desktop | Download | First launch |
+| 升级方向 | ProSkydive 的做法 | 带来的体验 |
 | --- | --- | --- |
-| macOS · Apple Silicon | [**Mac installer (.dmg)**](https://github.com/saadkamal/opensky/releases/download/v0.6.2/Opensky-0.6.2-mac-arm64.dmg) · [ZIP](https://github.com/saadkamal/opensky/releases/download/v0.6.2/Opensky-0.6.2-mac-arm64.zip) | Open the DMG and drag Opensky to Applications. |
-| Windows · x64 | [**Windows installer (.exe)**](https://github.com/saadkamal/opensky/releases/download/v0.6.3/Opensky-0.6.3-win-x64-Setup.exe) · [ZIP](https://github.com/saadkamal/opensky/releases/download/v0.6.3/Opensky-0.6.3-win-x64.zip) | Run Setup. For the ZIP, extract the whole folder and open `Opensky.exe`. |
-| Linux · x64 | [**AppImage**](https://github.com/saadkamal/opensky/releases/download/v0.6.2/Opensky-0.6.2-linux-x64.AppImage) · [tar.gz](https://github.com/saadkamal/opensky/releases/download/v0.6.2/Opensky-0.6.2-linux-x64.tar.gz) | Install the [desktop tools](docs/linux.md) and make the AppImage executable. For tar.gz, extract it and run `./opensky`. |
+| **全简体中文界面与本土化** | 界面文案、托盘菜单、引导流程、状态提示与错误信息全面简体中文化 | 无需适应英文界面，中文指令与中文回复自然衔接 |
+| **阿里云百炼生态开箱即用** | 自动读取本机 `bailian` CLI 凭据；视觉控制大脑接入 `qwen-vl-max` / `qwen3-vl-plus`；集成 **CosyVoice 实时流式 TTS** | 已有百炼 CLI 登录态即可零配置使用；回答可实时语音播报 |
+| **中文零 Token 本地快路径 + 常驻 OCR** | 常见中文单步指令本地直接执行；OCR Worker 常驻复用 | 高频操作 0 Token、秒级响应；文字定位延迟显著降低 |
+| **P0 级 Token 与速度优化** | Gemini Live 空闲停帧、OpenRouter 取消 1000ms 人为节流、Realtime 旧图清理、自适应截图压缩与缩略图差分、Qwen3 推理字段兼容清洗 | 更少 Token、更低延迟、更稳定的百炼视觉模型兼容性 |
 
-We signed the Mac and Windows downloads. Apple notarized the Mac app and disk image.
+### 1. 全简体中文桌面界面与本土化体验
 
-**Using voice on Mac?** Use the current Mac download. Open **Settings → Permissions → Microphone** and click **Allow**. If the button says **Settings**, enable Opensky in **Privacy & Security → Microphone**, then quit and reopen the app. Choose a model marked **Voice** or **Live audio + video** in **Connection**.
+- **桌面界面全面简体中文**：首次引导、连接与权限设置、语音设置、托盘菜单、工作状态、错误提示均已中文化，降低上手门槛。
+- **中文交互链路优化**：默认语言可设为简体中文；支持中文口语化前后缀剥离，例如“麻烦帮我打开计算器可以吗”会被识别为“打开计算器”。
+- **中文短语与快捷指令扩充**：内置简体与繁体中文常用短语，覆盖应用/目录打开、滚屏、标签页、导航、编辑快捷键与鼠标操作。
+- **中文语音输入友好**：配合本地 Whisper 可识别中文语音，转录后的中文指令优先走本地零 Token 快路径。
 
-**Using Omarchy?** Follow the [Hyprland guide](docs/linux.md) to float the bar and bind shortcuts to show and stop it. Hyprland support is experimental and requires one active display. X11 uses `xdotool`.
+### 2. 阿里云百炼生态开箱即用
 
-### Updates
+#### 2.1 自动衔接本机 `bailian` CLI 凭据
 
-If you’re on Windows 0.6.0, quit Opensky from the tray and run the 0.6.3 installer once. On Windows, Mac and Linux AppImage, choose **Check for Updates** from the tray or **Settings → Preferences**. Opensky asks before downloading and again before restarting. To hear about new releases automatically, turn on **Check GitHub daily for updates**.
+ProSkydive 会自动读取 `~/.bailian/config.json`，兼容 `api_key`、`apiKey`、`profiles.default.api_key`、`default.apiKey` 等常见字段，并自动识别 `cn-beijing`（北京）或 `ap-southeast-1`（新加坡）区域。
 
-Keep the AppImage in a folder you can write to. The Linux archive and source builds open the release page for manual updates.
+当应用尚未配置任何模型连接、但检测到本机 `bailian` CLI 已登录时，会自动完成以下初始化：
 
-## Shopping by voice
+- 连接阿里云百炼 OpenAI 兼容接口（北京：`https://dashscope.aliyuncs.com/compatible-mode/v1`；新加坡：`https://dashscope-intl.aliyuncs.com/compatible-mode/v1`）；
+- 默认启用视觉控制大脑 **`qwen-vl-max`**，也可在设置中切换为 **`qwen3-vl-plus`**；
+- 界面语言设为简体中文；
+- 默认启用 **CosyVoice 实时流式 TTS**（`cosyvoice-v3-flash` + 默认音色 `longanyang`）。
 
-I asked Opensky to find a pink Instax Mini 13 at JB Hi-Fi. Then I asked, **“Can you pull up the reviews?”** It opened the review, added the camera to my cart when I asked and stopped there.
+> 如需关闭自动衔接、完全手动配置，可在启动前设置环境变量 `OPENSKY_SKIP_BAILIAN_AUTO=1`。
 
-[![Watch the 33-second Opensky demo of shopping by voice on Linux](docs/demo/shopping-preview.jpg)](https://saadkamal.github.io/opensky/#demo)
+#### 2.2 百炼视觉控制大脑
 
-[**Watch with captions · 33 seconds**](https://saadkamal.github.io/opensky/#demo) · [Download the MP4](https://saadkamal.github.io/opensky/demo/shopping.mp4) · [Latency tests](#how-fast-is-it)
+- 支持 **`qwen-vl-max`** 与 **`qwen3-vl-plus`** 等支持图像理解与工具调用的百炼视觉模型。
+- 通过 OpenAI 兼容的 Chat Completions 接口接入，复用同一套桌面操作工具链（打开应用、点击、输入、滚动、截图、标注等）。
+- 针对 Qwen3 系列模型返回的 `reasoning_content` 等推理字段做了**兼容清洗**：在工具调用续轮前自动剔除，避免污染对话历史或触发接口报错。
+- 对接口错误响应做友好提示与详情截断，便于定位鉴权、额度与限流问题。
 
-I recorded this on Linux with ChatGPT and GPT-6.3 Astra in Fast mode. The run took 73 seconds. I trimmed the pauses and added a generated voiceover and music.
+#### 2.3 阿里云百炼 CosyVoice 实时流式 TTS
 
-## From 2048 to a new wallpaper
+- **模型**：`cosyvoice-v3-flash`（默认，速度最快、成本最低）与 `cosyvoice-v3-plus`（更高音质）。
+- **实时流式合成**：通过 WebSocket 接入百炼 CosyVoice 流式接口，默认音色 `longanyang`，输出 **24kHz PCM**。
+- **AudioWorklet 零解码直出**：PCM 字节流直接送入 AudioWorklet 播放队列，不经过额外的音频容器解码，降低首字延迟与播放抖动。
+- **按句切分流式播报**：回答生成过程中按中文标点/句长切分文本，边生成边合成边播放；自动清洗 Markdown、代码块、链接等不适合朗读的内容。
+- **Esc 瞬时打断**：播放期间按 `Esc` 或发送新指令可立即中断当前播报并取消合成任务，带极短淡出避免爆音。
+- **半双工防回声门控**：播放期间自动门控麦克风，播放结束后保留约 420ms 防回声保护窗口，避免 TTS 声音被麦克风再次拾取造成自激。
+- **凭据读取优先级**：环境变量 `DASHSCOPE_API_KEY` > 系统密钥库中加密保存的 Key > `~/.bailian/config.json`。
 
-**“Hey Opensky, can you open Chrome?”** I play a few moves, hand over the game, then ask Opensky to put a screenshot of the board beside a poem in LibreOffice. We plan a night of stargazing in Excalidraw and pick a new desktop background from the Webb gallery.
+### 3. 中文零 Token 本地快路径 + 常驻 OCR 提速
 
-[![Play the 3 minute 40 second Opensky desktop demo on Linux](docs/demo/stargazing-preview.jpg)](https://saadkamal.github.io/opensky/#stargazing)
+#### 3.1 中文零 Token 本地快路径
 
-[**Watch with captions · 3 min 40 s**](https://saadkamal.github.io/opensky/#stargazing) · [MP4](https://saadkamal.github.io/opensky/demo/stargazing.mp4) · [How I recorded it and image credits](https://saadkamal.github.io/opensky/#recording)
+常见的单步中文指令无需请求任何模型、不消耗 Token，直接在本机执行：
 
-I edited together several real Linux runs, shortened the waits and added a voiceover. For unedited timings, see [the latency tests](#how-fast-is-it).
+- **口语化前后缀剥离**：自动去除“帮我 / 请 / 麻烦 / 我想 / 我要 / 能不能 / 可不可以”等前缀，以及“一下 / 吧 / 吗 / 呢 / 谢谢 / 可以吗 / 好吗”等后缀。
+- **精确匹配、不做危险模糊推断**：只对内置短语做精确归一化匹配，不把长句片段误判为操作。
+- **本地执行、零网络延迟**：匹配成功后直接下发桌面动作，不截图、不调用视觉模型。
 
-## Quick start
+#### 3.2 常驻 OCR Worker 提速
 
-To try Opensky without an account or key, choose **Skip for now**, type `label Hello` and press Enter. A label should appear on your screen. [More offline commands ↓](#local-commands)
+- 需要读取屏幕文字来定位控件（如“指向某某按钮”）时，OCR Worker 改为**常驻复用池**，避免每次定位都重新启动 Worker、重新加载 WASM 与识别模型。
+- 空闲超过 120 秒后自动回收 Worker，兼顾内存占用与响应速度。
+- 单次 OCR 读取默认 700ms 超时并支持取消，异常时自动重建 Worker，不阻塞后续请求。
+- 同步做了提示词去重与校验复用：自定义指令为空时不再拼接空提示；本地视觉模型元数据校验每次会话只执行一次；对话历史窗口收敛为最近 3 轮，减少重复 Token。
 
-For voice control or questions about your screen, open **Connection** during setup or in **Settings**.
+### 4. P0 级极致 Token 与响应速度优化
 
-1. **Pick a model.** Opensky starts with **Gemini 4 Live** if you have a Google AI Studio key. It can also pick up a configured provider or an existing ChatGPT sign-in through Codex. If it finds neither, setup offers Gemini 4 Live first. You can always switch providers, change the model or [run one locally](docs/local.md). For speech, look for **Voice** or **Live audio + video** next to the model.
-2. Select **Continue → Check all permissions**. On Mac, allow Accessibility and Screen Recording, then reopen Opensky if prompted. On Windows, Opensky can’t control elevated windows. On Linux, it checks for the required desktop tools. Allow microphone access for voice.
-3. Choose **Start listening** or **Use text only**. For a text model, choose **Save changes**. The bar shows your provider and model below the input. Change either in **Settings → Connection**.
-
-Press <kbd>Ctrl</kbd> + <kbd>Space</kbd> or choose **Show Opensky** from the tray. The bar gets out of the way while Opensky works. Check **Preferences** for your shortcut if another app already uses it.
-
-> [!IMPORTANT]
-> Use **Stop** in the bar or tray to end the session. **Gemini Live and MiniCPM Live share your mic and primary screen even when you’re silent.** MiniCPM processes them locally. If you enable **Listen automatically on launch**, sharing starts as soon as you open Opensky. Close private windows and watch each action. [What leaves your computer?](SECURITY.md)
-
-Where global shortcuts work, press <kbd>Esc</kbd> during a task to stop. Press it again within a second to hide the bar. On Hyprland, use the [stop shortcut](packaging/omarchy/opensky.lua) or run `opensky --stop`.
-
-**Using a gamepad to move the mouse?** In Windows 0.6.3 or the [source build](#build-from-source), choose **Settings → Preferences → Pointer tolerance → Controller** if stick drift keeps pausing commands. It works without an account or API key. [How to test it](docs/commands.md#gamepads-and-pointer-drift)
-
-### Use your language
-
-[Read Opensky’s README in 74 languages](docs/languages/README.md). Each guide covers installation, permissions, choosing a model, local voice control, latency, costs and troubleshooting. I kept the setting names in English so you can find them in the app.
-
-Open **Settings → Connection → Language**. Leave it on **Automatic** to switch languages, or pick one for short voice commands and replies. [See the picker](docs/screenshots/languages.png).
-
-Try typing `Desplázate hacia abajo`, `مرر للأسفل`, `Sogeza chini` or `向下滚动` in Automatic mode. All four scroll down locally. More complex requests depend on your model. For offline speech, use [multilingual Whisper](docs/local.md#add-voice-with-whisper). [See which commands it recognized and how long they took](docs/benchmarks/whisper.md).
-
-## Inside Opensky
-
-<table>
-<tr><td width="50%"><img src="docs/screenshots/command.png" alt="Light command bar with a typed calendar request and active ChatGPT model"></td><td width="50%"><img src="docs/screenshots/listening.png" alt="Dark listening bar with a calendar answer, waveform and stop control"></td></tr>
-<tr><td align="center">Type a request</td><td align="center">Ask out loud</td></tr>
-<tr><td><img src="docs/screenshots/connect.png" alt="ChatGPT sign-in detected and voice-capable model selected"></td><td><img src="docs/screenshots/permissions.png" alt="Permissions checklist for desktop control, screen capture and microphone"></td></tr>
-<tr><td align="center">Choose your connection and model</td><td align="center">Check permissions before listening</td></tr>
-<tr><td><img src="docs/screenshots/gemini.png" alt="Google Gemini Live connection with the model and screen sharing notice"></td><td><img src="docs/screenshots/openrouter-neon.png" alt="OpenRouter API connection and model selector"></td></tr>
-<tr><td align="center">Stream with Gemini Live</td><td align="center">Choose an OpenRouter model</td></tr>
-<tr><td><img src="docs/screenshots/studio.png" alt="MonstarX Studio with its local Qwen4 model and Whisper ready"></td><td><img src="docs/screenshots/minicpm.png" alt="MiniCPM Live showing the local server and screen sharing notice"></td></tr>
-<tr><td align="center">Use a model loaded in Studio</td><td align="center">Ask MiniCPM about your screen offline</td></tr>
-</table>
-
-<details>
-<summary>See the shortcut, mouse speed and custom instructions</summary>
-<p align="center">
-  <img width="48%" src="docs/screenshots/preferences.png" alt="Preferences for the shortcut, custom instructions and mouse speed">
-</p>
-</details>
-
-These screenshots show Opensky on macOS with sample data. Permission checks vary by desktop.
-
-## How fast is it?
-
-**[Where the milliseconds go in Opensky →](https://saadkamal.github.io/opensky/inside-opensky/)** I wrote about how the app decides when it needs a screenshot, why four models seemed to miss the same checkbox and what I learned from testing live audio and video.
-
-I asked Gemini Live to label the background color on a simulated desktop. Halfway through the voice clip, I switched the screen from blue to red. **All eight runs came back red**, four per model.
-
-| Live model | Time to connect | End of speech to first action request |
-| --- | ---: | ---: |
-| Gemini 4 Live · Google AI Studio | 0.83 s | **1.31 s** |
-| Gemini 3.8 Live · OpenRouter | 3.47 s | **1.16 s** |
-
-These are medians from real API calls with generated speech. Setup happens once per session. The second timer starts at the end of the clip and stops when an action is ready, before any click or keystroke. [See all eight runs and try the test yourself](docs/latency.md).
-
-### How fast are local models?
-
-On my M3 Max with 48 GB of memory, “Scroll down” took **369 ms** from the last voiced sound to a scroll request with Whisper warmed up. A repeat run took **309 ms**. Opensky skipped the screenshot both times.
-
-For a harder test, I asked each model to point at seven controls in the [screenshots above](#inside-opensky). The clock starts with an image in memory and stops when Opensky has checked the proposed mark. Every attempt counts, including misses.
-
-| Vision model | Median wait | Points inside the control |
-| --- | ---: | ---: |
-| Qwen3-VL 2B · Ollama | **1.14 s** | 7/7 |
-| Gemma 3 4B · Ollama | 1.58 s | 1/7 |
-| Qwen4 35B-A3B · [MonstarX Studio](https://github.com/saadkamal/monstarx-studio) | 1.77 s | 7/7 |
-| Qwen3-VL 4B · Ollama | 2.33 s | 7/7 |
-| Qwen3-VL 8B · Ollama | 4.94 s | 7/7 |
-
-**MiniCPM Live** answered a different question. I changed the color of a circle while speaking. It named the new color in all six warm trials, with a median wait of **1.31 s** for text. Studio’s Memory Saver reduced the server’s sampled peak from **11.47 to 9.89 GiB** in a separate session. MiniCPM can answer questions on its own. For desktop actions, choose a vision model and Whisper.
-
-[Run locally](docs/local.md) · [How I timed each task and corrected a scoring error](docs/latency.md#local-models) · [Raw results](docs/benchmarks/)
-
-### Does it work like [Skydive](https://learn.chatgpt.com/docs/features/skydive)?
-
-[OpenAI’s Skydive](https://openai.com/index/meet-skydive/) keeps watching and listening while it acts. I couldn’t find a public OpenAI API for the full desktop session. **Gemini Live** lets Opensky keep sending audio and screen updates during actions, but [Google limits video to one frame per second](https://aistudio.google.com/docs/live-api/capabilities#sending-video). A change just after a frame can take nearly a second to show up.
-
-In my tests, the first action arrived after the voice clip ended. [OpenAI’s benchmark](https://openai.com/index/meet-skydive/) times how quickly its app sees new information and clicks. The two tests measure different things.
-
-## Choose a connection
-
-If your screen changes while you talk, I’d start with **Gemini Live**. Already signed in to **ChatGPT** through Codex? Try a voice model on your plan without buying API credits.
-
-| In Settings → Connection | How it works | What you need |
-| --- | --- | --- |
-| ChatGPT subscription · Codex | Sends a voice clip and screenshot after you pause. With [local Whisper](docs/local.md#using-whisper-with-a-chatgpt-subscription), simple navigation runs on your computer and other requests send text and a screenshot. | [Codex CLI](https://developers.openai.com/codex/cli/) signed in with ChatGPT. Choose a **Voice** model or enable **Use local Whisper for voice** in the [source build](#build-from-source). |
-| Gemini Live · Google AI Studio | Streams audio and screen updates. Defaults to `gemini-4-live`. | [Google Gemini API key](https://aistudio.google.com/apikey) |
-| Gemini Live · OpenRouter | Streams to `google/gemini-3.8-live`. | [OpenRouter key](https://openrouter.ai/settings/keys) with realtime access (alpha) |
-| OpenAI API · Realtime | Streams audio and sends screenshots as you speak. Defaults to `gpt-realtime-2.1`. | OpenAI API key with Realtime access. Billed separately from ChatGPT. |
-| [OpenAI-compatible API](docs/screenshots/custom.png) · [source build](#build-from-source) | Sends text and screenshots to your own Chat Completions endpoint. | Base URL, a model ID with image and tool support, and a key if required. Add [local Whisper](docs/local.md#add-voice-with-whisper) for voice. |
-| Vercel AI Gateway | Sends text and a screenshot on demand. Defaults to `google/gemini-4-neon-fast`. | [AI Gateway key](https://vercel.com/d?to=%2F%5Bteam%5D%2F%7E%2Fai-gateway%2Fapi-keys) and optional [local Whisper](docs/local.md#add-voice-with-whisper) for voice. |
-| OpenRouter API | Sends a prompt or voice clip with a screenshot. Defaults to `google/gemini-4-neon` when available. | [OpenRouter key](https://openrouter.ai/settings/keys) and a [model](https://openrouter.ai/models) that supports images and tools. Look for **Voice** for audio. |
-| Ollama | Local commands and screen questions. Add Whisper for speech. | [Ollama](https://ollama.com/) with `qwen3-vl:2b-instruct` or another installed vision model. |
-| [MonstarX Studio](https://github.com/saadkamal/monstarx-studio) | Uses the vision model you’ve loaded in Studio. Add Whisper for speech. | The [local API](docs/local.md#monstarx-studio) on this computer. |
-| MiniCPM Live · Experimental | Local audio and a screen image every second. Answers in text. | [Studio’s MiniCPM server](docs/local.md#minicpm-live). No second model or API key. |
-
-<details>
-<summary>Signing in, changing models and tuning voice speed</summary>
-
-- **ChatGPT.** Select **Sign in** or run `codex login`. Opensky keeps Codex ready between requests. On supported models such as [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra), choosing **Fast** or **Ultrafast** also shortens the pause that ends a command from 360 to 260 ms. Both can use more of your allowance. If you pause mid-sentence, stick with **Use Codex settings**. A failed request never switches you to API billing.
-- **Gemini Live.** Use the mic to start sharing. **Stop** ends both streams. In text-only mode, Opensky sends images on demand. Replies appear as text in the bar.
-- **OpenAI Realtime.** Try [GPT-Realtime-2.1 mini](https://developers.openai.com/api/docs/models/gpt-realtime-2.1-mini) for short commands. Opensky uploads a screenshot when you start speaking and sends a fresh one if the screen has changed by the time you pause. Select a model or enter its ID. A saved choice overrides `OPENSKY_MODEL`.
-- **OpenAI-compatible API.** Open [Settings → Connection](docs/screenshots/custom.png) and enter the model ID your gateway uses. With `https://gateway.example.com/v1` as the base URL, Opensky sends requests to `/v1/chat/completions`. For a server on this computer, you can use an address like `http://127.0.0.1:8080/v1`. Leave the key blank for a server that accepts anonymous requests. For voice, start [local Whisper](docs/local.md#add-voice-with-whisper) and click **Refresh**. [What the server receives and how to set an environment key](SECURITY.md#custom-gateways).
-- **Vercel AI Gateway.** In **Settings → Connection**, choose **Vercel AI Gateway**, paste your gateway key and [pick a model](docs/screenshots/vercel.png). The default is [Gemini 4 Neon Fast](https://vercel.com/ai-gateway/models/google/gemini-4-neon-fast). It uses a higher-priced tier. For continuous voice and video, use **Gemini Live · Google AI Studio** with a Google key. The list shows models that advertise image input and tool calls. You can also enter a custom `provider/model` ID. For voice, start [Whisper](docs/local.md#add-voice-with-whisper) and click **Refresh**. Audio stays on your computer. Vercel and the model provider receive the transcript and screen images when you need the model.
-- **API keys.** Paste your key in Settings or set `GEMINI_API_KEY`, `OPENROUTER_API_KEY`, `AI_GATEWAY_API_KEY` or `OPENAI_API_KEY` before launch. Both OpenRouter options share one key. Switching providers turns off automatic listening until you enable it again.
-- **Ollama.** Start Ollama, run `ollama pull qwen3-vl:2b-instruct` and select the model in Settings. Opensky connects to `127.0.0.1:11434`. Disable Ollama’s cloud features for offline use.
-
-</details>
-
-## What does it cost?
-
-Opensky is free. Built-in commands and [local models](docs/local.md) have no API fees. ChatGPT uses your Codex allowance.
-
-For paid APIs, I assumed 30 six-second voice commands per hour, one action and a follow-up per command, and a new session every three commands.
-
-| Connection | 1 hour | 5 hours | 8 hours |
-| --- | ---: | ---: | ---: |
-| OpenAI · GPT-Realtime-2.1 mini | $0.22 | $1.10 | $1.76 |
-| OpenAI · GPT-Realtime-2.1 | $1.33 | $6.63 | $10.61 |
-| Vercel AI Gateway · Gemini 4 Neon Fast | $0.92 | $4.58 | $7.34 |
-| OpenRouter · Gemini 4 Neon | $0.55 | $2.76 | $4.41 |
-| Gemini Live · 10 min of sharing per hour | $0.63 | $3.15 | $5.04 |
-| Gemini Live · 60 min of sharing per hour | $3.08 | $15.39 | $24.63 |
-
-Both Gemini Live estimates cover the same 30 commands. The difference is how long you leave sharing on between requests. [See the rates and adjust the estimate for your own use](docs/costs.md). All amounts are in USD.
-
-## Local commands
-
-Type one command at a time to skip the model. If you’re already sharing your screen or mic, press **Stop** first to end that stream.
-
-Try `open downloads`, `next tab`, `zoom in`, `double click` and `bold the selection`. For a follow-up, enter `scroll down a bit`, then `a little more` within 15 seconds. With local Whisper, the same shortcuts work by voice with Ollama, MonstarX Studio, Vercel AI Gateway and OpenAI-compatible APIs.
-
-[Browse the local commands and see what stays on your computer →](docs/commands.md)
-
-| Type this | What happens |
+| 优化项 | 具体改进 |
 | --- | --- |
-| `open calculator` · `open files` · `open browser` | Open an app. The available apps depend on your desktop. |
-| `scroll down` · `scroll up 400` | Scroll under the pointer. |
-| `click` | Click at the pointer. Submit with Enter. |
-| `type Hello` | Type `Hello` into the active app. |
-| `press primary+a` | Send Command+A on Mac or Ctrl+A on Windows and Linux. |
-| `label Look here` | Show a temporary label on the screen. |
-| `screenshot` | Copy the screen to the clipboard, replacing its contents. |
-| `record 3` | Save a silent WebM in Movies or Videos. Choose 1–15 seconds. |
+| **Gemini Live 空闲停帧** | 无进行中的任务或播报时暂停持续截屏上传，仅在重新说话或开始播报时恢复；打断时复用已有 WebSocket 并通过 `response.cancel` 取消，不再重建连接 |
+| **OpenRouter 取消 1000ms 人为节流** | 按需取帧与工具调用后的追帧不再等待固定帧间隔，直接发送最新画面，显著缩短“说完到动作”的等待 |
+| **Realtime 旧图自动清理** | 跟踪会话中的图片消息项，在每轮 `response.done` 后删除历史截图、只保留最新一张，持续降低上下文 Token |
+| **自适应截图压缩** | 默认最长边压缩到 1200px、JPEG 质量 0.68；可通过 `OPENSKY_FRAME_MAX_DIM` 与 `OPENSKY_FRAME_QUALITY` 调整 |
+| **32×18 缩略图差分跳过静止帧** | 截屏后先计算 32×18 缩略图的平均像素差，低于阈值时判定画面未变化，直接复用上一帧缓存，跳过 JPEG 编码与上传 |
+| **百炼 Qwen3 推理字段兼容清洗** | 自动剥离 `reasoning_content` 等推理字段，工具续轮与历史记录只保留标准消息结构 |
+| **错误信息可诊断** | 对 401 / 402 / 429 给出明确中文提示；其他错误保留服务端错误详情摘要，便于快速排查 |
 
-I ran `label` 20 times on an Apple Silicon Mac with the bar already open. The median was **7.7 ms** and the 95th percentile was **10.1 ms** from submission to the overlay update, before the screen refreshed. Try `npm run smoke` on your machine.
+## 环境要求
 
-## Build from source
+- **Node.js**：`>= 22.13.0`，强烈推荐使用 **Node.js 24**。
+- **包管理器**：npm（随 Node.js 安装）。
+- **操作系统**：Windows 10/11 x64、macOS、Linux x64。
+- **系统权限**：
+  - macOS：辅助功能（Accessibility）、屏幕录制（Screen Recording）、麦克风权限；
+  - Windows：无法操控以管理员身份提权运行的窗口；
+  - Linux：需要可用的桌面输入与截屏工具（如 X11 下的 `xdotool`，Hyprland 需参考 `docs/linux.md`）。
+- **可选组件**：
+  - 阿里云百炼 CLI（用于零配置读取凭据）；
+  - 本地 Whisper 服务（用于本地语音识别，音频不出本机）；
+  - 其他上游支持的模型连接（Gemini Live、OpenAI Realtime、OpenRouter、Ollama、OpenAI 兼容接口等）。
 
-Use Node.js 24 and npm. On Linux, install the [desktop tools](docs/linux.md) first.
+> 使用百炼视觉模型或 CosyVoice 语音播报需要网络连接；屏幕截图、文本指令与转录结果会发送至所选模型服务，请勿在包含敏感信息的窗口中无人值守运行。
+
+## 从源码快速启动
 
 ```sh
-git clone https://github.com/saadkamal/opensky.git
-cd opensky
+git clone https://github.com/Yangheyu123/ProSkydive.git
+cd ProSkydive
 npm ci
 npm start
 ```
 
-| Command | Purpose |
+首次启动后：
+
+1. 若本机已登录 `bailian` CLI，ProSkydive 会自动完成百炼视觉模型与 CosyVoice TTS 的初始化；
+2. 按引导检查系统权限并授权麦克风；
+3. 选择“开始聆听”或“仅使用文字”；
+4. 按 <kbd>Ctrl</kbd> + <kbd>Space</kbd> 唤起控制条（可在设置中修改快捷键）。
+
+### 常用脚本
+
+| 命令 | 作用 |
 | --- | --- |
-| `npm run check` | Check formatting and run the offline tests. |
-| `npm run audit:deps` | [Check dependencies](SECURITY.md#dependency-checks) for known vulnerabilities and verify registry signatures. Requires internet access. |
-| `npm run test:gemini` | Time a [Gemini Live request](docs/latency.md#run-it-yourself) with a simulated desktop. API charges may apply. |
-| `npm run smoke` | Launch an isolated graphical test with synthetic screen data. |
-| `npm run pack` | Build and inspect an unpacked app for this OS. |
-| `npm run dist` | Build installers and archives for your platform. |
-| `npm run test:local -- ollama` | [Test a local model](docs/latency.md#local-models) on the sample screenshots. |
+| `npm start` | 启动 ProSkydive 桌面应用 |
+| `npm run check` | 检查代码格式并运行离线测试 |
+| `npm run smoke` | 使用合成屏幕数据启动隔离的图形冒烟测试 |
+| `npm run pack` | 为当前系统构建并检查未打包应用目录 |
+| `npm run dist` | 构建当前平台的安装包与压缩包 |
+| `npm run audit:deps` | 检查依赖漏洞并校验注册表签名（需要联网） |
+| `npm run test:local -- ollama` | 在示例截图上测试本地视觉模型 |
 
-If you try Opensky on a new desktop, I’d love to hear which shortcuts worked and whether the clicks landed where you expected. [Report a bug](https://github.com/saadkamal/opensky/issues/new?template=bug.yml) or [find your way around the code](CONTRIBUTING.md).
+## 阿里云百炼一键接入
 
-## License
+ProSkydive 支持三种方式接入百炼，按推荐程度从高到低排列：
 
-Opensky is an independent project. You can use, change and fork the app under the [MIT license](LICENSE). The desktop drivers, tests and artwork are here too. You don’t need an Opensky account or a private backend. Third-party tools, models and hosted services have their own terms. [Benchmark credits](demo/README.md#credits).
+### 方式一：复用本机 `bailian` CLI 凭据（推荐，零配置）
+
+1. 在本机安装并登录阿里云百炼 CLI，确保已生成 `~/.bailian/config.json`；
+2. 直接启动 ProSkydive。检测到 CLI 凭据且尚未配置其他模型连接时，会自动启用：
+   - 视觉模型：`qwen-vl-max`（可切换为 `qwen3-vl-plus`）；
+   - 服务区域：读取 CLI 配置中的 `cn-beijing` 或 `ap-southeast-1`，默认北京；
+   - 语音播报：`cosyvoice-v3-flash` + `longanyang` 音色，开启流式播放；
+   - 界面语言：简体中文。
+3. 如需关闭自动衔接，启动前设置 `OPENSKY_SKIP_BAILIAN_AUTO=1`。
+
+> 仅支持读取 `~/.bailian/config.json` 中的本机 CLI 凭据，不会上传或修改该文件。
+
+### 方式二：环境变量配置
+
+macOS / Linux：
+
+```sh
+export DASHSCOPE_API_KEY="你的百炼 API Key"
+export OPENSKY_CUSTOM_BASE_URL="https://dashscope.aliyuncs.com/compatible-mode/v1"
+export OPENSKY_TTS_MODEL="cosyvoice-v3-flash"
+export OPENSKY_TTS_VOICE="longanyang"
+export OPENSKY_TTS_REGION="cn-beijing"
+npm start
+```
+
+Windows PowerShell：
+
+```powershell
+$env:DASHSCOPE_API_KEY = "你的百炼 API Key"
+$env:OPENSKY_CUSTOM_BASE_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1"
+$env:OPENSKY_TTS_MODEL = "cosyvoice-v3-flash"
+$env:OPENSKY_TTS_VOICE = "longanyang"
+$env:OPENSKY_TTS_REGION = "cn-beijing"
+npm start
+```
+
+常用环境变量一览：
+
+| 环境变量 | 说明 | 默认值 |
+| --- | --- | --- |
+| `DASHSCOPE_API_KEY` | 百炼 API Key，优先级最高，同时用于视觉与 TTS | 无 |
+| `OPENSKY_CUSTOM_BASE_URL` | OpenAI 兼容接口地址 | 无 |
+| `OPENSKY_CUSTOM_API_KEY` | 自定义 OpenAI 兼容接口的 Key（与 `OPENSKY_CUSTOM_BASE_URL` 匹配时生效） | 无 |
+| `OPENSKY_TTS_MODEL` | CosyVoice 模型 | `cosyvoice-v3-flash` |
+| `OPENSKY_TTS_VOICE` | 音色 ID | `longanyang` |
+| `OPENSKY_TTS_REGION` | 百炼区域：`cn-beijing` / `ap-southeast-1` | `cn-beijing` |
+| `OPENSKY_TTS_WORKSPACE_ID` | 百炼业务空间 ID（可选，留空使用公共端点） | 空 |
+| `OPENSKY_TTS_ENDPOINT` | 自定义 `wss://` TTS 端点（可选） | 按区域自动选择 |
+| `OPENSKY_FRAME_MAX_DIM` | 截图压缩后的最长边像素 | `1200` |
+| `OPENSKY_FRAME_QUALITY` | 截图 JPEG 质量，支持 `0–1` 或 `1–100` | `0.68` |
+| `OPENSKY_SKIP_BAILIAN_AUTO` | 设为 `1` 跳过启动时的百炼 CLI 自动衔接 | 未设置 |
+
+### 方式三：在 Settings 中手动配置
+
+#### 视觉模型
+
+1. 打开 **Settings → Connection**；
+2. 选择 **OpenAI-compatible API**；
+3. 填写 Base URL：
+   - 北京：`https://dashscope.aliyuncs.com/compatible-mode/v1`
+   - 新加坡：`https://dashscope-intl.aliyuncs.com/compatible-mode/v1`
+4. 模型 ID 填写 `qwen-vl-max` 或 `qwen3-vl-plus`；
+5. 填写 API Key（若已通过 CLI 或环境变量提供，可留空由应用自动读取），保存即可。
+
+#### CosyVoice 语音播报
+
+1. 打开 **Settings → Speech**；
+2. 勾选 **Speak assistant replies (Bailian CosyVoice)**；
+3. 选择模型：`cosyvoice-v3-flash`（最快、成本最低）或 `cosyvoice-v3-plus`（更高音质）；
+4. 按需填写音色 ID（默认 `longanyang`）、区域（北京 / 新加坡）、业务空间 ID（可选）；
+5. 填写 **Bailian API Key**（会使用系统密钥库加密保存；若已设置 `DASHSCOPE_API_KEY`，则优先使用环境变量）；
+6. 可勾选“生成时流式播报”，点击 **Test voice** 试听效果；
+7. 保存后，播放期间麦克风会自动门控防回声，按 `Esc` 可瞬时打断播报。
+
+TTS 默认参数：
+
+| 参数 | 默认值 | 说明 |
+| --- | --- | --- |
+| 模型 | `cosyvoice-v3-flash` | 可选 `cosyvoice-v3-plus` |
+| 音色 | `longanyang` | 可在设置中修改 |
+| 区域 | `cn-beijing` | 可选 `ap-southeast-1` |
+| 音频格式 | `pcm` | 24kHz 单声道 16-bit PCM |
+| 流式输出 | 开启 | 按句切分边生成边合成 |
+| 音量 / 语速 | `50` / `1.0` | 语速范围 0.5–2.0 |
+| 防回声保护 | `420ms` | 播放结束后继续门控麦克风 |
+
+## 本地 Whisper 语音输入配置
+
+本地 Whisper 负责把麦克风语音转写为文字，**音频全程留在本机**。中文语音转录后可优先命中本地零 Token 指令；未命中的复杂请求再携带截图交给视觉模型。
+
+### 1. 启动本地 Whisper 服务
+
+可使用上游推荐的 [MonstarX Studio](https://github.com/saadkamal/monstarx-studio) 配套 Whisper 服务（需要 Node.js 22.18+ 或 24、CMake、C++ 工具链、curl、tar；macOS 验证较充分，Windows / Linux 构建为实验性）：
+
+```sh
+git clone https://github.com/saadkamal/monstarx-studio.git
+cd monstarx-studio
+npm run setup:opensky -- whisper
+npm run opensky -- whisper
+```
+
+- 首次安装会编译 `whisper.cpp` 并下载多语言 `base` 模型（约 148 MB）；
+- 如需更高识别率，可在启动前执行 `npm run setup:opensky -- whisper --small` 使用 `small` 模型（约 488 MB）；
+- 保持服务终端运行，默认监听 `127.0.0.1:8178`。
+
+### 2. 在 ProSkydive 中启用
+
+1. 打开 **Settings → Connection**；
+2. 选择 **Ollama**、**MonstarX Studio**、**Vercel AI Gateway** 或 **OpenAI-compatible API**（百炼视觉模型也通过此方式工作）；
+3. 若使用 ChatGPT 订阅连接，请打开 **Use local Whisper for voice**；
+4. 点击 **Refresh**，确认出现 **Whisper ready**；
+5. 在 **Language** 中选择简体中文（`zh`）或 **Automatic** 自动识别语言；
+6. 允许麦克风权限，开始聆听并尝试说“向下滚动”或“打开计算器”。
+
+> 若 Whisper 离线，仍可继续使用文字输入；重启 Whisper 服务后点击 **Refresh** 即可恢复。
+
+### 3. 本地服务端口
+
+| 服务 | 默认地址 | 端口覆盖环境变量 |
+| --- | --- | --- |
+| Whisper | `127.0.0.1:8178` | `OPENSKY_WHISPER_PORT` |
+| Ollama | `127.0.0.1:11434` | `OPENSKY_OLLAMA_PORT` |
+| MonstarX Studio | `127.0.0.1:8080` | `OPENSKY_STUDIO_PORT` |
+| MiniCPM | `127.0.0.1:9060` | `OPENSKY_MINICPM_PORT` |
+
+## 常用中文零 Token 指令速查表
+
+以下中文指令均在本地直接执行，**不消耗 Token、不调用视觉模型**。支持在指令前后添加常见礼貌用语，例如“请帮我打开计算器可以吗”“麻烦把页面复制一下谢谢”。
+
+### 打开应用与目录
+
+| 指令 | 动作 |
+| --- | --- |
+| `打开计算器` | 打开系统计算器 |
+| `打开浏览器` | 打开默认浏览器 |
+| `打开记事本` | 打开记事本 / 文本编辑 |
+| `打开文件` | 打开文件管理器 |
+| `打开下载` | 打开下载目录 |
+| `打开设置` | 打开系统设置 |
+| `打开图片` | 打开图片目录 |
+| `打开音乐` | 打开音乐应用 |
+
+### 滚动页面
+
+| 指令 | 动作 |
+| --- | --- |
+| `向下滚动` · `往下滚动` · `往下滚` · `下滑` | 在鼠标指针处向下滚动（默认 600） |
+| `向上滚动` · `往上滚动` · `往上滚` · `上滑` | 在鼠标指针处向上滚动（默认 600） |
+
+> 英文指令 `scroll down 400`、`scroll up a bit` 等同样可用；本地滚动后 15 秒内说 `a little more` 可继续小幅滚动。
+
+### 标签页与导航
+
+| 指令 | 动作 |
+| --- | --- |
+| `新标签页` · `新建标签页` · `新分页` | 打开新标签页 |
+| `关闭标签页` · `关闭当前标签页` | 关闭当前标签页 |
+| `下一个标签页` / `上一个标签页` | 切换到下一个 / 上一个标签页 |
+| `恢复标签页` | 恢复最近关闭的标签页 |
+| `刷新页面` | 刷新当前页面 |
+| `后退` / `前进` | 浏览器历史后退 / 前进 |
+| `回到顶部` / `滚到底部` | 跳转到页面顶部 / 底部 |
+
+### 编辑与快捷键
+
+| 指令 | 动作 |
+| --- | --- |
+| `复制` / `粘贴` | 复制 / 粘贴 |
+| `全选` | 全选当前内容 |
+| `撤销` / `重做` | 撤销 / 重做 |
+| `查找` / `保存` | 页内查找 / 保存 |
+| `放大` / `缩小` | 放大 / 缩小 |
+
+### 鼠标与截图
+
+| 指令 | 动作 |
+| --- | --- |
+| `点击` / `双击` / `右键` | 在鼠标当前位置单击 / 双击 / 右键 |
+| `截图` | 截取当前屏幕并复制到剪贴板 |
+
+> 以上短语同时兼容对应繁体写法。复杂多步任务（例如“把刚才的截图整理成文档并保存”）会自动交给视觉模型规划执行；英文的 `type 文本`、`label 文本`、`press primary+a`、`record 3` 等本地指令也仍然可用。
+
+## 与上游 Opensky 的关系
+
+ProSkydive 基于 [saadkamal/opensky](https://github.com/saadkamal/opensky)（MIT 协议）深度定制增强，保留其桌面控制架构、多模型连接能力与本地优先设计，并针对中文用户与阿里云百炼生态补齐了界面本地化、流式语音播报、中文零 Token 快路径与端到端性能优化。
+
+- 上游仓库：<https://github.com/saadkamal/opensky>
+- ProSkydive 仓库：<https://github.com/Yangheyu123/ProSkydive>
+- 上游文档：`docs/commands.md`、`docs/local.md`、`docs/latency.md`、`SECURITY.md`
+
+## 安全与隐私提示
+
+- 使用百炼视觉模型时，屏幕截图与文本指令会发送至对应百炼服务；使用 CosyVoice 时，待播报文本会发送至百炼语音合成服务。
+- 保存的 API Key 通过系统密钥库加密存储；若系统密钥库不可用（如 Linux 仅提供明文后端），请改用环境变量。
+- 不要将 API Key 写入自定义指令、脚本或提交到版本库。
+- 自动化操作可能误点或误输入，请在测试时关闭私人窗口并全程留意屏幕；按 `Esc` 或控制条上的“停止”可结束会话。
+
+## 开源协议与致谢
+
+ProSkydive 以 [MIT 协议](LICENSE) 开源。感谢 [Saad Kamal](https://github.com/saadkamal) 与 Opensky 贡献者打造了优秀的开源项目 [saadkamal/opensky](https://github.com/saadkamal/opensky)，本项目的大量基础架构与设计来源于此。
+
+第三方工具、模型与云服务（包括阿里云百炼、Whisper、Ollama 等）受各自的服务条款与许可约束。
 
 Copyright 2026 Saad Kamal and Opensky contributors.
+
+ProSkydive modifications copyright 2026 ProSkydive contributors.

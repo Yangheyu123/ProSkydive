@@ -38,6 +38,7 @@ const { ready, discover } = require("./local-services");
 const { Subscription, Server } = require("./codex");
 const { OpenRouter, catalog } = require("./openrouter");
 const {
+  applyBailianDefaults,
   availableKey,
   modelSettings,
   credentials,
@@ -157,7 +158,7 @@ const updates = new Updates({
   busy: () => busy || voice,
   beforeRestart: () => stop(),
   progress: (text) => {
-    tray?.setToolTip(text || (voice ? listeningTip() : "Opensky"));
+    tray?.setToolTip(text || (voice ? listeningTip() : "ProSkydive"));
     ui("updateProgress", text);
   },
 });
@@ -320,19 +321,19 @@ function stop(message = "") {
   live = null;
   voice = busy = false;
   visibility?.restore();
-  tray?.setToolTip("Opensky");
+  tray?.setToolTip("ProSkydive");
   globalShortcut.unregister("Escape");
   ui("reset");
   status(message);
 }
 function listeningTip() {
   return liveModels[provider()] || provider() === "minicpm"
-    ? "Opensky · Sharing screen and microphone"
-    : "Opensky · Listening";
+    ? "ProSkydive · 共享屏幕和麦克风"
+    : "ProSkydive · 聆听中";
 }
 function finish(message, { speak = false } = {}) {
   visibility?.restore();
-  tray?.setToolTip(voice ? listeningTip() : "Opensky");
+  tray?.setToolTip(voice ? listeningTip() : "ProSkydive");
   disarm();
   busy = false;
   status(message);
@@ -645,7 +646,7 @@ function connect() {
   let settled;
   function prepare() {
     if (visibility.park()) {
-      tray.setToolTip(voice ? listeningTip() : "Opensky · Working");
+      tray.setToolTip(voice ? listeningTip() : "ProSkydive · 执行中");
       settled = delay(55);
     }
   }
@@ -924,6 +925,7 @@ else
         console.warn("Could not read preferences. Using defaults.");
       }
     }
+    config = applyBailianDefaults(config);
     session.defaultSession.setDisplayMediaRequestHandler(
       async (req, callback) => {
         if (req.frame !== bar.webContents.mainFrame) return callback({});
@@ -970,14 +972,14 @@ else
         .createFromPath(path.join(__dirname, "../assets/tray.png"))
         .resize({ width: 18, height: 18 }),
     );
-    tray.setToolTip("Opensky");
+    tray.setToolTip("ProSkydive");
     tray.setContextMenu(
       Menu.buildFromTemplate([
-        { label: "Show Opensky", click: show },
-        { label: "Stop", click: () => stop() },
-        { label: "Check for Updates…", click: () => updates.check() },
+        { label: "显示 ProSkydive", click: show },
+        { label: "停止", click: () => stop() },
+        { label: "检查更新…", click: () => updates.check() },
         { type: "separator" },
-        { label: "Quit Opensky", click: () => app.quit() },
+        { label: "退出 ProSkydive", click: () => app.quit() },
       ]),
     );
     tray.on("click", show);
