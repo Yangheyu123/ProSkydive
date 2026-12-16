@@ -974,7 +974,10 @@ async function act(steps, localOnly = false) {
   }
   if (process.platform !== "win32") return result || "";
   const foreground = winWindow.foregroundWindow();
-  if (foreground?.elevated) status("当前窗口为管理员权限（UIPI），需手动操作");
+  const uipiBlocked = Boolean(
+    foreground?.elevated && isSelfElevated() === false,
+  );
+  if (uipiBlocked) status("当前窗口为管理员权限（UIPI），需手动操作");
   uia.invalidateCache?.(foreground?.hwnd);
   if (localOnly) {
     warmupUia(foreground?.hwnd, foreground?.process);
@@ -983,7 +986,11 @@ async function act(steps, localOnly = false) {
   let elementsText = "";
   try {
     const snap = await readUiaSnapshot(foreground);
-    if (snap) elementsText = uia.formatElements(snap, 1400);
+    if (snap)
+      elementsText = uia.formatElements(
+        uipiBlocked ? snap : { ...snap, elevated: false },
+        1400,
+      );
   } catch {
     elementsText = "";
   }
@@ -1095,8 +1102,15 @@ function connect() {
                 let elementsText = "";
                 try {
                   const snap = await readUiaSnapshot(fg);
-                  if (snap && snap.ok)
-                    elementsText = uia.formatElements(snap, 1400);
+                  if (snap && snap.ok) {
+                    const uipiBlocked = Boolean(
+                      snap.elevated && isSelfElevated() === false,
+                    );
+                    elementsText = uia.formatElements(
+                      uipiBlocked ? snap : { ...snap, elevated: false },
+                      1400,
+                    );
+                  }
                 } catch {}
                 return formatActionResult({
                   ok: true,
