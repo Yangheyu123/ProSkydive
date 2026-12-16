@@ -52,6 +52,74 @@ function waitForObservation(observe) {
   });
 }
 
+// Utterances that describe operating the computer. Only a turn whose request
+// matches here can trigger a continuation nudge; pure conversation never does.
+const zhAction =
+  /打开网页|打开|点开|点击|单击|双击|右键|搜索|搜一下|查找|查询|查一下|输入|填写|关闭|滚动|发送|回复|前往|跳转|访问|导航|启动|退出|聚焦|切换|勾选|选中|保存|下载|删除|复制|粘贴|刷新|最小化|最大化|播放|暂停|登录|订阅|写|按(?!钮)|拖/gu;
+const enAction =
+  /\b(?:open|launch|start|click|tap|select|check|search|type|enter|close|scroll|navigate|visit|go to|browse|write|send|submit|press|play|pause|download|save|delete|copy|paste|refresh|minimize|maximize|focus|switch|log in|login)\b/gi;
+const connectors =
+  /然后|接着|并且|再|最后|之后|随后|\b(?:and then|then|after that|afterwards)\b/i;
+// "the send button" names a control, it is not a second step.
+const enModifier =
+  /\b(?:send|save|search|share|login|log in|download|delete|close|open|play|pause|enter|submit|refresh|copy|paste|write|start|stop|check|switch|focus|minimize|maximize)(?=\s+(?:button|box|bar|menu|icon|link|tab|field|window|key|list|page)\b)/gi;
+
+// An action request is multi-step when it chains clauses or names two or
+// more distinct actions, e.g. "打开浏览器，搜索 xxx，然后点开第一个结果".
+function detectGoal(text) {
+  if (typeof text !== "string") return null;
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+  const cleaned = trimmed.replace(enModifier, "control");
+  const found = [
+    ...[...cleaned.matchAll(zhAction)].map((m) => ({
+      verb: m[0],
+      start: m.index,
+      end: m.index + m[0].length,
+    })),
+    ...[...cleaned.matchAll(enAction)].map((m) => ({
+      verb: m[0],
+      start: m.index,
+      end: m.index + m[0].length,
+    })),
+  ].sort((a, b) => a.start - b.start || b.end - a.end);
+  const steps = [];
+  let last = null;
+  for (const match of found) {
+    // A verb glued to the previous one ("点击发送按钮") names the target,
+    // not a second step.
+    if (!(last && match.start <= last.end)) steps.push(match);
+    last = match;
+  }
+  if (!steps.length) return null;
+  const verbs = new Set(steps.map((step) => step.verb.toLowerCase()));
+  return {
+    goal: trimmed,
+    isAction: true,
+    isMultiStep:
+      verbs.size > 1 ||
+      // A connector chains steps only alongside a second action token, so a
+      // single action with an adverb ("把浏览器再打开一次") stays one step.
+      (connectors.test(cleaned) && steps.length > 1),
+  };
+}
+
+// Never keep nudging past these budgets, or a confused model loops forever.
+const maxNudges = 2;
+const maxToolRounds = 12;
+const completion = /已(经)?完成|全部完成|完成目标|completed|all done/i;
+
+function applyGoal(turn, raw) {
+  const goal = detectGoal(raw);
+  const action = !!goal?.isAction || isActionRequest(raw);
+  const multiStep = !!goal?.isMultiStep || isMultiStepRequest(raw);
+  turn.action = action;
+  turn.isAction = action;
+  turn.multiStep = multiStep;
+  turn.isMultiStep = multiStep;
+  if (action) turn.goal = goal?.goal || String(raw || "").trim();
+}
+
 // One capture at a time. Skip unchanged background frames.
 // A tool result must never be paired with a frame taken before the action.
 class ScreenStream {
@@ -585,9 +653,15 @@ class Gemini {
       reply: "",
       action: false,
       multiStep: false,
+      isAction: false,
+      isMultiStep: false,
+      goal: null,
       audio: [],
       deltas: [],
       controller: new AbortController(),
+      toolRounds: 0,
+      actionsDone: 0,
+      nudges: 0,
     });
     this.loud = 0;
     this.arm();
@@ -605,6 +679,7 @@ class Gemini {
   }
   async ask(text) {
     const turn = this.begin();
+    applyGoal(turn, text);
     await this.connect();
     if (this.turn !== turn) return;
     const observation = waitForObservation(this.observe);
@@ -625,8 +700,10 @@ class Gemini {
   // Only constrain the next tool call. A transcript never triggers input by itself.
   expect(turn, raw) {
     if (turn.rounds || typeof raw !== "string") return;
-    if (isActionRequest(raw)) turn.action = true;
-    turn.multiStep = isMultiStepRequest(raw);
+    // Transcripts stream in chunks. Keep accumulating until the first tool
+    // call so a chained goal is still detected from the full utterance.
+    turn.heard = turn.heard ? `${turn.heard} ${raw.trim()}` : raw.trim();
+    applyGoal(turn, turn.heard);
     const text = raw
       .trim()
       .replace(/[.!?]+$/, "")
@@ -715,14 +792,74 @@ class Gemini {
       }
       return this.execute(turn, e.calls);
     }
-    if (e.done) {
+    if (e.complete || e.done) {
       // Native NON_BLOCKING tools close the originating model turn before
-      // generating a follow-up. The router folds the calls into response.done.
+      // generating a follow-up. That completion can arrive with
+      // interactionStatus still IN_PROGRESS (not a done event) and either
+      // before or after the tool response was sent. Consume the toolTurn
+      // flag exactly once, on the first completion of the tool cycle, so
+      // the follow-up turn can never be swallowed and stall the session.
       if (turn.toolTurn) {
         turn.toolTurn = false;
         return;
       }
       if (turn.pending) return;
+      if (!e.done) return;
+      const instruction = this.continuation(turn);
+      if (instruction) {
+        this.nudge(turn, instruction);
+        return;
+      }
+      turn.controller.abort();
+      this.turn = null;
+      clearTimeout(this.timer);
+      this.screen?.pause();
+      if (turn.action) {
+        for (const chunk of turn.audio || [])
+          this.onAudio?.(Buffer.from(chunk, "base64"));
+        if (turn.reply.trim()) this.status(turn.reply);
+        if (!turn.previewed && !turn.rounds && turn.reply.trim()) {
+          turn.previewed = true;
+          this.preview?.(turn.reply);
+        }
+      }
+      this.onAudioDone?.();
+      this.done(turn.reply.trim() || "Done");
+      this.renewIfIdle();
+    }
+  }
+  // The model finished a turn with words instead of work. Decide whether the
+  // request still needs desktop actions and, if so, return the follow-up
+  // instruction that keeps the same turn alive.
+  continuation(turn) {
+    if (!turn.goal || !turn.isAction) return null;
+    if (turn.nudges >= maxNudges || turn.toolRounds >= maxToolRounds)
+      return null;
+    if (turn.toolRounds === 0)
+      return `你还没有执行任何桌面操作。请立即调用 desktop 工具完成用户目标：“${turn.goal}”，不要只回复文字。`;
+    if (turn.isMultiStep && turn.toolRounds < 2 && !completion.test(turn.reply))
+      return "请检查最新截图，目标尚未完成，请继续调用 desktop 工具执行下一步，不要只回复文字。";
+    return null;
+  }
+  // Re-issue the goal with the latest inline frame on the same turn. The
+  // deadline is reset; a mid-nudge interrupt/barge/close aborts cleanly at
+  // the turn checks below, so no continuation timer can fire afterwards.
+  async nudge(turn, instruction) {
+    turn.nudges++;
+    this.status("继续执行…");
+    try {
+      if (this.streaming && this.screen) this.screen.continuous = true;
+      const data = await this.screen.update(this.direct, true);
+      if (this.turn !== turn) return;
+      if (!this.screen.previous?.startsWith(jpeg))
+        throw Error("Gemini Live needs a JPEG screen frame.");
+      this.deadline(turn);
+      for (const message of this.wire.text(instruction, data))
+        this.send(message);
+    } catch (e) {
+      if (this.turn !== turn) return;
+      // A failed nudge must not wedge the session; close the turn the same
+      // way a normal completion would.
       turn.controller.abort();
       this.turn = null;
       clearTimeout(this.timer);
@@ -827,6 +964,8 @@ class Gemini {
           output = await this.act(input);
         }
         if (this.turn !== turn) return;
+        turn.toolRounds++;
+        if (!skip) turn.actionsDone += steps.length;
         results.push({
           id: calls[i].id,
           name: "desktop",
@@ -920,4 +1059,4 @@ class Gemini {
     this.error(message);
   }
 }
-module.exports = { Gemini };
+module.exports = { Gemini, detectGoal };

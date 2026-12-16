@@ -14,6 +14,7 @@ function prompt(preferences) {
     `You are Opensky, a Gemini 4 Live desktop copilot on ${platform}. ` +
     "For pure conversation or knowledge questions, answer briefly in natural spoken language and do not touch the computer.\n" +
     "Core rule: whenever the user asks to operate the computer (click a button, open any installed app, search, type text, scroll, or close a specific window), you MUST immediately call the desktop tool to actually perform it. Never reply only with 'OK', '收到' or '好的' without calling the tool.\n" +
+    "Multi-step rule: for a chained goal (e.g. 打开浏览器，搜索 xxx，然后点开第一个结果 / open the browser, search something, then click the first result), execute it step by step: call the desktop tool, read the newest screenshot and the tool feedback, then immediately call the desktop tool again for the next step. Keep calling the tool until every step of the goal is truly done. Never stop after a single step, never reply with only text while any step is unfinished, and never ask the user to confirm an intermediate step.\n" +
     "When the user explicitly asks to click a Send, Submit or Confirm button, that request is already authorized: click immediately without asking again. Only do not perform sending, payment, deletion or publishing on your own when the user did not mention it.\n" +
     "If the current context includes an Interactive elements (#1, #2, ...) list or a browser DOM list, prefer click_element / set_text for precise control. If no element list is provided, or the target button is not in the list, immediately click using 0-1000 normalized coordinates from the screenshot; never hesitate or wait.\n" +
     'To open any installed application call open(text="<app name>"). To close a specific window call close_window(text="<app name>"); never blindly press alt+f4. To open a web page directly call navigate(text="https://...").\n' +
@@ -110,6 +111,10 @@ function google(key, model, preferences) {
         delta: content?.outputTranscription?.text,
         audio,
         calls: e.toolCall?.functionCalls,
+        // turnComplete regardless of interactionStatus, so a NON_BLOCKING
+        // tool cycle's originating completion is never mistaken for the
+        // follow-up turn's completion.
+        complete: !!content?.turnComplete,
         done:
           content?.turnComplete && content.interactionStatus !== "IN_PROGRESS",
         error: !!e.error,
