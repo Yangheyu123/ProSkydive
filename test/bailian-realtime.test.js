@@ -523,7 +523,7 @@ test("BailianRealtime treats a spoken stop command as an immediate interrupt", a
   client.close();
 });
 
-test("BailianRealtime delegates run_desktop_task to runTask and voices its summary", async () => {
+test("BailianRealtime delegates run_desktop_task to runTask and finishes silently", async () => {
   const seen = [];
   const done = [];
   const { client, ws } = setup({
@@ -573,18 +573,9 @@ test("BailianRealtime delegates run_desktop_task to runTask and voices its summa
     .find((message) => message.item.type === "function_call_output");
   assert.equal(output.item.call_id, "call_task");
   assert.equal(output.item.output, "已在浏览器中打开新闻首页。");
-  assert.equal(ws.types("response.create").length, requests + 1);
-  ws.server({ type: "response.created", response: { id: "resp_task_2" } });
-  ws.server({
-    type: "response.audio_transcript.delta",
-    response_id: "resp_task_2",
-    delta: "已经帮你打开新闻了。",
-  });
-  ws.server({
-    type: "response.done",
-    response: { id: "resp_task_2", status: "completed", output: [] },
-  });
-  assert.deepEqual(done, ["已经帮你打开新闻了。"]);
+  assert.equal(ws.types("response.create").length, requests);
+  assert.deepEqual(done, ["Done"]);
+  assert.equal(client.closed, false);
   client.close();
 });
 

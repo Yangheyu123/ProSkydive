@@ -8,6 +8,11 @@ const { google, router } = require("./gemini-wire");
 const { liveModels } = require("./providers");
 const { resolveProxyAgent } = require("./proxy-agent");
 const { NetworkGuard, classifyFailure } = require("./network-guard");
+const {
+  isActionRequest,
+  isMultiStepRequest,
+  isSingleStepAction,
+} = require("./action-intent");
 
 const jpeg = "data:image/jpeg;base64,";
 const frameInterval = 1000;
@@ -578,6 +583,10 @@ class Gemini {
     const turn = (this.turn = {
       rounds: 0,
       reply: "",
+      action: false,
+      multiStep: false,
+      audio: [],
+      deltas: [],
       controller: new AbortController(),
     });
     this.loud = 0;
@@ -616,6 +625,8 @@ class Gemini {
   // Only constrain the next tool call. A transcript never triggers input by itself.
   expect(turn, raw) {
     if (turn.rounds || typeof raw !== "string") return;
+    if (isActionRequest(raw)) turn.action = true;
+    turn.multiStep = isMultiStepRequest(raw);
     const text = raw
       .trim()
       .replace(/[.!?]+$/, "")
@@ -644,7 +655,14 @@ class Gemini {
       return this.renewIfIdle();
     }
     if (e.cost != null) this.cost?.(e.cost);
-    if (e.audio) this.onAudio?.(Buffer.from(e.audio, "base64"));
+    const active = this.turn;
+    if (e.audio) {
+      if (active && active.action) {
+        if (!active.pending) (active.audio ||= []).push(e.audio);
+      } else {
+        this.onAudio?.(Buffer.from(e.audio, "base64"));
+      }
+    }
     if (e.started) {
       this.speaking = true;
       this.resumeVideo();
@@ -670,16 +688,33 @@ class Gemini {
     }
     if (e.transcript && this.streaming) this.expect(turn, e.transcript);
     if (e.delta) {
-      turn.reply += e.delta;
-      this.status(turn.reply);
-      // Audio playback can outlast the transcript by more than a second.
-      if (!turn.previewed && !turn.rounds && turn.reply.trim()) {
-        turn.previewed = true;
-        this.preview?.(turn.reply);
+      if (turn.action && turn.pending) {
+        this.deadline(turn);
+      } else {
+        turn.reply += e.delta;
+        if (turn.action) {
+          (turn.deltas ||= []).push(e.delta);
+          this.deadline(turn);
+        } else {
+          this.status(turn.reply);
+          // Audio playback can outlast the transcript by more than a second.
+          if (!turn.previewed && !turn.rounds && turn.reply.trim()) {
+            turn.previewed = true;
+            this.preview?.(turn.reply);
+          }
+          this.deadline(turn);
+        }
       }
-      this.deadline(turn);
     }
-    if (e.calls?.length) return this.execute(turn, e.calls);
+    if (e.calls?.length) {
+      if (turn.action) {
+        turn.audio = [];
+        turn.deltas = [];
+        turn.reply = "";
+        turn.previewed = false;
+      }
+      return this.execute(turn, e.calls);
+    }
     if (e.done) {
       // Native NON_BLOCKING tools close the originating model turn before
       // generating a follow-up. The router folds the calls into response.done.
@@ -692,6 +727,15 @@ class Gemini {
       this.turn = null;
       clearTimeout(this.timer);
       this.screen?.pause();
+      if (turn.action) {
+        for (const chunk of turn.audio || [])
+          this.onAudio?.(Buffer.from(chunk, "base64"));
+        if (turn.reply.trim()) this.status(turn.reply);
+        if (!turn.previewed && !turn.rounds && turn.reply.trim()) {
+          turn.previewed = true;
+          this.preview?.(turn.reply);
+        }
+      }
       this.onAudioDone?.();
       this.done(turn.reply.trim() || "Done");
       this.renewIfIdle();
@@ -722,6 +766,13 @@ class Gemini {
       ids.add(c.id);
       return validate(c.args?.steps);
     });
+    const actionSingle =
+      !single &&
+      !!turn.action &&
+      !turn.multiStep &&
+      calls.length === 1 &&
+      batches.length === 1 &&
+      isSingleStepAction(batches[0]);
     if (!this.screen.previous)
       throw Error("Waiting for a screen image. Retry your request.");
     if (single) {
@@ -791,7 +842,7 @@ class Gemini {
       }
       // The app already knows when an exact one-step request is complete.
       // Acknowledge it without asking the model to act or narrate again.
-      if (single) {
+      if (single || actionSingle) {
         for (const message of this.wire.results(results, null, true))
           this.send(message);
         this.turn = null;

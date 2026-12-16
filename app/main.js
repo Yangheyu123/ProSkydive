@@ -42,6 +42,7 @@ const {
   windowTitle,
   observationCache,
 } = require("./observation-cache");
+const { screenSignature } = require("./screen-signature");
 const { isStopCommand } = require("./decider");
 const Live = require("./realtime");
 const BailianRealtime = require("./bailian-realtime");
@@ -847,6 +848,27 @@ async function act(steps, localOnly = false) {
         status("当前窗口为管理员权限（UIPI），可能需手动操作");
     }
   }
+  let beforeScreen;
+  if (process.platform === "win32" && !localOnly) {
+    const beforeFg = winWindow.foregroundWindow();
+    let beforeElements = "";
+    try {
+      const snap = await uia.getCachedSnapshot?.(beforeFg?.hwnd);
+      if (snap?.ok) {
+        const uipiBlocked = Boolean(
+          beforeFg?.elevated && isSelfElevated() === false,
+        );
+        beforeElements = uia.formatElements(
+          uipiBlocked ? snap : { ...snap, elevated: false },
+          1400,
+        );
+      }
+    } catch {}
+    beforeScreen = screenSignature({
+      foreground: beforeFg,
+      elementsText: beforeElements,
+    });
+  }
   const bounds = driver.hypr ? await driver.monitor() : primary().bounds;
   const mode = pointerMode(config.pointerMode);
   let last = await cursor(),
@@ -1195,6 +1217,10 @@ async function act(steps, localOnly = false) {
   });
   observationCache.invalidate(windowKey(foreground));
   warmupUia(foreground?.hwnd, foreground?.process);
+  const changed =
+    beforeScreen === undefined
+      ? undefined
+      : screenSignature({ foreground, elementsText }) !== beforeScreen;
   return formatActionResult({
     ok: true,
     steps: validated,
@@ -1202,6 +1228,7 @@ async function act(steps, localOnly = false) {
     foreground,
     windows: listedWindows,
     elementsText,
+    changed,
   });
 }
 function configured() {
@@ -1320,9 +1347,10 @@ function connect() {
     cancel,
     shortcuts,
     act,
-    done: (message) =>
+    done: (message, options = {}) =>
       finish(message, {
         speak:
+          !options?.silent &&
           mode !== "minicpm" &&
           mode !== "bailian" &&
           mode !== "gemini" &&
