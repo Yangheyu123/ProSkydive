@@ -588,20 +588,50 @@ function mark(s) {
 }
 function resolveWindowsExe(target) {
   const lower = target.toLowerCase();
-  if (lower !== "chrome.exe" && lower !== "msedge.exe") return target;
-  const sub =
-    lower === "chrome.exe"
-      ? ["Google", "Chrome", "Application", "chrome.exe"]
-      : ["Microsoft", "Edge", "Application", "msedge.exe"];
-  const candidates = [
-    path.join(process.env.ProgramFiles || "C:\\Program Files", ...sub),
-    path.join(
-      process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)",
-      ...sub,
-    ),
-    path.join(process.env.LOCALAPPDATA || "", ...sub),
-  ];
-  return candidates.find((p) => p && fs.existsSync(p)) || null;
+  const known = {
+    "chrome.exe": [["Google", "Chrome", "Application", "chrome.exe"]],
+    "msedge.exe": [["Microsoft", "Edge", "Application", "msedge.exe"]],
+    "wechat.exe": [
+      ["Tencent", "Weixin", "Weixin.exe"],
+      ["Tencent", "WeChat", "WeChat.exe"],
+      ["Weixin", "Weixin.exe"],
+      ["WeChat", "WeChat.exe"],
+    ],
+    "qq.exe": [
+      ["Tencent", "QQNT", "QQ.exe"],
+      ["Tencent", "QQ", "Bin", "QQ.exe"],
+    ],
+    "code.exe": [
+      ["Programs", "Microsoft VS Code", "Code.exe"],
+      ["Microsoft VS Code", "Code.exe"],
+    ],
+    "feishu.exe": [
+      ["Feishu", "Feishu.exe"],
+      ["Lark", "Lark.exe"],
+    ],
+    "dingtalklauncher.exe": [["DingDing", "DingtalkLauncher.exe"]],
+    "cloudmusic.exe": [["NetEase", "CloudMusic", "cloudmusic.exe"]],
+    "wps.exe": [
+      ["Kingsoft", "WPS Office", "ksolaunch.exe"],
+      ["WPS Office", "ksolaunch.exe"],
+    ],
+  };
+  const patterns = known[lower];
+  if (!patterns) return target;
+  const roots = [
+    process.env.ProgramFiles || "C:\\Program Files",
+    process.env["ProgramFiles(x86)"] || "C:\\Program Files (x86)",
+    process.env.LOCALAPPDATA || "",
+    "D:\\Program Files",
+    "D:\\Program Files (x86)",
+  ].filter(Boolean);
+  for (const sub of patterns) {
+    for (const root of roots) {
+      const full = path.join(root, ...sub);
+      if (fs.existsSync(full)) return full;
+    }
+  }
+  return null;
 }
 function spawnDetached(exe, args = []) {
   return new Promise((resolve, reject) => {
@@ -625,9 +655,11 @@ async function openProgram(name) {
   if (linux) return driver.launch(name);
   const target = programs[name][mac ? 0 : 1];
   if (mac) await promisify(execFile)("/usr/bin/open", ["-a", target]);
-  else if (name === "browser" || name === "chrome") {
+  else if (name === "browser" || name === "chrome" || name === "edge") {
     const browserExe =
-      resolveWindowsExe("chrome.exe") || resolveWindowsExe("msedge.exe");
+      name === "edge"
+        ? resolveWindowsExe("msedge.exe") || resolveWindowsExe("chrome.exe")
+        : resolveWindowsExe("chrome.exe") || resolveWindowsExe("msedge.exe");
     if (!browserExe) {
       if (name === "browser") {
         await shell.openExternal("https://www.bing.com");
