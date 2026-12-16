@@ -43,6 +43,10 @@ const {
   observationCache,
 } = require("./observation-cache");
 const { screenSignature } = require("./screen-signature");
+const {
+  typeIntoField,
+  formatHiddenComponentHint,
+} = require("./input-fallback");
 const { isStopCommand } = require("./decider");
 const Live = require("./realtime");
 const BailianRealtime = require("./bailian-realtime");
@@ -257,6 +261,24 @@ function observationLimit(raw) {
     return OBSERVATION_COMPRESSED_MAX_CHARS;
   return OBSERVATION_MAX_CHARS;
 }
+function uiaSnapshotHasElements(snapshot) {
+  return Boolean(
+    snapshot &&
+    snapshot.ok === true &&
+    Array.isArray(snapshot.elements) &&
+    snapshot.elements.length,
+  );
+}
+function hiddenComponentHint(fg, snapshot) {
+  if (uiaSnapshotHasElements(snapshot)) return "";
+  return formatHiddenComponentHint(fg);
+}
+function coordinateFallbackHint(fg, snapshot) {
+  return (
+    hiddenComponentHint(fg, snapshot) ||
+    "该控件缺少可用坐标或已失效，请重新观察并用截图 0–1000 坐标点击，或结合 OCR/视觉定位。"
+  );
+}
 async function buildObservation({ cachedOnly = false } = {}) {
   if (process.platform !== "win32") return "";
   const fg = winWindow.foregroundWindow();
@@ -266,6 +288,7 @@ async function buildObservation({ cachedOnly = false } = {}) {
   if (cached) return cached.text;
   let elementsText = "";
   let source = "uia";
+  let snap = null;
   if (!cachedOnly) {
     elementsText = compressElements(await readBrowserDomText(fg), {
       maxChars: OBSERVATION_MAX_CHARS,
@@ -274,7 +297,7 @@ async function buildObservation({ cachedOnly = false } = {}) {
   }
   if (!elementsText) {
     try {
-      const snap = cachedOnly
+      snap = cachedOnly
         ? await uia.getCachedSnapshot?.(fg?.hwnd)
         : await readUiaSnapshot(fg);
       if (snap && snap.ok) {
@@ -288,6 +311,10 @@ async function buildObservation({ cachedOnly = false } = {}) {
         );
       }
     } catch {}
+  }
+  if (!elementsText) {
+    const hint = hiddenComponentHint(fg, snap);
+    if (hint) elementsText = hint;
   }
   const compressed = compressElements(elementsText, {
     maxChars: observationLimit(elementsText),
@@ -994,10 +1021,48 @@ async function act(steps, localOnly = false) {
           element: s.element,
         });
         if (!res || res.ok === false) {
+          let snap = null;
+          try {
+            snap = await readUiaSnapshot(currentFg);
+          } catch {}
+          const snapEl = Array.isArray(snap?.elements)
+            ? snap.elements.find((el) => el && el.id === s.element)
+            : null;
+          const norm = snapEl?.norm || res?.norm;
+          const hint = coordinateFallbackHint(currentFg, snap);
+          if (norm) {
+            try {
+              await clickNorm(norm);
+              mark({
+                action: "box",
+                x: norm.x,
+                y: norm.y,
+                w: norm.w,
+                h: norm.h,
+                text: "#" + s.element,
+              });
+              if (!localOnly) await delay(config.slow ? 250 : 55);
+              continue;
+            } catch (error) {
+              if (error?.takeover) throw error;
+              return formatActionResult({
+                ok: false,
+                steps: validated,
+                error:
+                  (res?.error || "Element action failed") +
+                  ": " +
+                  (error?.message || error) +
+                  " · " +
+                  hint,
+                foreground: winWindow.foregroundWindow(),
+                windows: winWindow.listWindows(),
+              });
+            }
+          }
           return formatActionResult({
             ok: false,
             steps: validated,
-            error: res?.error || "Element action failed",
+            error: (res?.error || "Element action failed") + " · " + hint,
             foreground: winWindow.foregroundWindow(),
             windows: winWindow.listWindows(),
           });
@@ -1031,37 +1096,118 @@ async function act(steps, localOnly = false) {
             continue;
           }
         }
-        const res = await uia.setValue({
-          hwnd: currentFg?.hwnd,
-          element: s.element,
+        let snap = null;
+        try {
+          snap = await readUiaSnapshot(currentFg);
+        } catch {}
+        const snapEl = Array.isArray(snap?.elements)
+          ? snap.elements.find((el) => el && el.id === s.element)
+          : null;
+        const element = snapEl
+          ? { ...snapEl }
+          : { id: s.element, role: "", name: "", patterns: [] };
+        const readValue = async () => {
+          try {
+            const fresh = await Promise.race([
+              uia.snapshot({
+                hwnd: currentFg?.hwnd,
+                maxNodes: 200,
+                maxDepth: 14,
+                processName: currentFg?.process,
+              }),
+              delay(1200).then(() => null),
+            ]);
+            if (!fresh || fresh.ok !== true || !Array.isArray(fresh.elements)) {
+              return null;
+            }
+            let match = null;
+            if (snapEl) {
+              match = fresh.elements.find(
+                (el) =>
+                  el &&
+                  el.id === snapEl.id &&
+                  el.role === snapEl.role &&
+                  el.name === snapEl.name,
+              );
+              if (!match) {
+                match = fresh.elements.find((el) => {
+                  if (
+                    !el ||
+                    el.role !== snapEl.role ||
+                    el.name !== snapEl.name ||
+                    el.automationId !== snapEl.automationId
+                  ) {
+                    return false;
+                  }
+                  if (!el.norm || !snapEl.norm) return false;
+                  return (
+                    Math.abs(el.norm.x - snapEl.norm.x) <= 25 &&
+                    Math.abs(el.norm.y - snapEl.norm.y) <= 25 &&
+                    Math.abs(el.norm.w - snapEl.norm.w) <= 25 &&
+                    Math.abs(el.norm.h - snapEl.norm.h) <= 25
+                  );
+                });
+              }
+            } else {
+              match = fresh.elements.find((el) => el && el.id === s.element);
+            }
+            return match && typeof match.value === "string"
+              ? match.value
+              : null;
+          } catch {
+            return null;
+          }
+        };
+        const typed = await typeIntoField({
           text: s.text,
+          element,
+          processName: currentFg?.process,
+          clickElement: async (norm) => {
+            await clickNorm(norm);
+          },
+          setValue: async (text) => {
+            const res = await uia.setValue({
+              hwnd: currentFg?.hwnd,
+              element: s.element,
+              text,
+            });
+            if (res?.ok === true && !res.fallback) return { ok: true };
+            if (res?.norm) element.norm = res.norm;
+            return {
+              ok: false,
+              error: res?.error || res?.fallback || "setValue_failed",
+            };
+          },
+          typeText: async (chunk) => {
+            await check();
+            await driver.type(chunk);
+          },
+          pressKey: async (chord) => {
+            await check();
+            await driver.press(chord);
+          },
+          readValue,
+          delay,
         });
-        if (!res || res.ok === false) {
+        if (!typed.ok) {
+          const hint = coordinateFallbackHint(currentFg, snap);
           return formatActionResult({
             ok: false,
             steps: validated,
-            error: res?.error || "Element action failed",
+            error: (typed.error || "Element action failed") + " · " + hint,
             foreground: winWindow.foregroundWindow(),
             windows: winWindow.listWindows(),
           });
         }
-        if (res.norm) {
+        if (element.norm) {
           mark({
             action: "box",
-            x: res.norm.x,
-            y: res.norm.y,
-            w: res.norm.w,
-            h: res.norm.h,
+            x: element.norm.x,
+            y: element.norm.y,
+            w: element.norm.w,
+            h: element.norm.h,
             text: "#" + s.element,
           });
-        }
-        if (res.fallback === "type" && res.norm) {
-          await clickNorm(res.norm);
-          for (const chunk of linux ? [s.text] : s.text.match(/.{1,60}/gsu)) {
-            await check();
-            await driver.type(chunk);
-            await delay(12);
-          }
         }
       }
       if (!localOnly) await delay(config.slow ? 250 : 55);
@@ -1197,20 +1343,25 @@ async function act(steps, localOnly = false) {
   let elementsText = compressElements(await readBrowserDomText(foreground), {
     maxChars: OBSERVATION_MAX_CHARS,
   });
+  let finalSnap = null;
   if (!elementsText) {
     try {
-      const snap = await readUiaSnapshot(foreground);
-      if (snap) {
+      finalSnap = await readUiaSnapshot(foreground);
+      if (finalSnap) {
         if (foreground?.hwnd && lastDomHwnd === foreground.hwnd)
           lastDomHwnd = null;
         elementsText = uia.formatElements(
-          uipiBlocked ? snap : { ...snap, elevated: false },
+          uipiBlocked ? finalSnap : { ...finalSnap, elevated: false },
           OBSERVATION_MAX_CHARS,
         );
       }
     } catch {
       elementsText = "";
     }
+  }
+  if (!elementsText) {
+    const hint = hiddenComponentHint(foreground, finalSnap);
+    if (hint) elementsText = hint;
   }
   elementsText = compressElements(elementsText, {
     maxChars: observationLimit(elementsText),

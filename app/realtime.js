@@ -316,6 +316,7 @@ class Live {
         await this.prefetch(this.generation);
         this.mark("speech", started);
         break;
+      }
       case "conversation.item.input_audio_transcription.completed":
         this.lastRequest = e.transcript || "";
         break;

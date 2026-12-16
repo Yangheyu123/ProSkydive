@@ -787,7 +787,6 @@ class Gemini {
       if (turn.action) {
         turn.audio = [];
         turn.deltas = [];
-        turn.reply = "";
         turn.previewed = false;
       }
       return this.execute(turn, e.calls);
@@ -907,6 +906,7 @@ class Gemini {
       !single &&
       !!turn.action &&
       !turn.multiStep &&
+      turn.nudges === 0 &&
       calls.length === 1 &&
       batches.length === 1 &&
       isSingleStepAction(batches[0]);
