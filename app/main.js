@@ -31,6 +31,7 @@ const {
 const { LocalCommands, folders, programs, validate } = require("./commands");
 const winWindow = require("./win-window");
 const uia = require("./win-uia");
+const autonomy = require("./autonomy-router");
 const winApps = require("./win-apps");
 const browserCdp = require("./browser-cdp");
 const { checkSteps } = require("./safety");
@@ -1537,12 +1538,20 @@ ipcMain.on("command", async (_, input) => {
   tts.stop();
   const step = shortcuts.match(input, config.language);
   let directEl = null;
+  let route = null;
   if (!step && process.platform === "win32") {
     const fg = winWindow.foregroundWindow();
     const snap = uia.getCachedSnapshot?.(fg?.hwnd);
     directEl = uia.matchElementCommand?.(input, snap) || null;
+    if (!directEl)
+      route = autonomy.routeUtterance(input, autonomyContext(fg, snap));
   }
-  if (!step && !directEl && !configured()) {
+  if (
+    !step &&
+    !directEl &&
+    (!route || route.kind === "none") &&
+    !configured()
+  ) {
     ui("setup", input);
     return;
   }
@@ -1575,6 +1584,10 @@ ipcMain.on("command", async (_, input) => {
             : `已点击：${directEl.name}`,
         );
       }
+    } else if (route && route.kind !== "none") {
+      status(autonomy.explainRoute(route));
+      const result = await act(routeSteps(route), true);
+      if (token === epoch) finish(routeDoneMessage(route, result));
     } else {
       const client = connect();
       await client.ask(input).catch((e) => client.fail(e.message));
@@ -1583,6 +1596,52 @@ ipcMain.on("command", async (_, input) => {
     if (token === epoch) stop(e.message);
   }
 });
+// Zero-token autonomy router context: map the cached UIA snapshot into the
+// shape autonomy-router.js expects so short, unambiguous utterances never
+// reach the model.
+function autonomyContext(fg, snap) {
+  const elements = Array.isArray(snap?.elements) ? snap.elements : [];
+  const interactive = new Set(
+    (uia.interactiveElements?.(snap) || []).map((el) => el.id),
+  );
+  return {
+    platform: "win32",
+    foreground: fg,
+    cachedElements: elements
+      .filter((el) => el && Number.isInteger(el.id))
+      .map((el) => ({
+        index: el.id,
+        name: el.name || "",
+        role: el.role || "",
+        clickable: interactive.has(el.id),
+        editable: el.role === "edit",
+        enabled: el.enabled !== false,
+      })),
+    language: config.language,
+  };
+}
+function routeSteps(route) {
+  if (route.kind === "l0_click" || route.kind === "l0_type")
+    return [route.step];
+  if (route.kind === "web_search" || route.kind === "navigate")
+    return [{ action: "navigate", text: route.url }];
+  return [{ action: "open", text: route.text }];
+}
+function routeDoneMessage(route, result) {
+  if (typeof result === "string" && result.startsWith("FAILED:")) return result;
+  switch (route.kind) {
+    case "l0_click":
+      return `已点击：${route.step.text}`;
+    case "l0_type":
+      return "已输入文本";
+    case "web_search":
+      return "已打开搜索结果";
+    case "open_app":
+      return `已打开：${route.text}`;
+    default:
+      return "已打开网页";
+  }
+}
 function windowFor(file, options) {
   const win = new BrowserWindow({
     frame: false,

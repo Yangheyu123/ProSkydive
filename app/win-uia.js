@@ -600,6 +600,7 @@ module.exports = {
   defaultClient,
   formatElements,
   matchElementCommand,
+  interactiveElements,
   isCustomDrawnProcess,
   snapshot: (options) => defaultClient.snapshot(options),
   invoke: (options) => defaultClient.invoke(options),
