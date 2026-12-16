@@ -31,10 +31,22 @@ const {
 const { LocalCommands, folders, programs, validate } = require("./commands");
 const winWindow = require("./win-window");
 const uia = require("./win-uia");
+const autonomy = require("./autonomy-router");
 const winApps = require("./win-apps");
 const browserCdp = require("./browser-cdp");
 const { checkSteps } = require("./safety");
 const { formatActionResult } = require("./action-result");
+const {
+  compressElements,
+  windowKey,
+  windowTitle,
+  observationCache,
+} = require("./observation-cache");
+const { screenSignature } = require("./screen-signature");
+const {
+  typeIntoField,
+  formatHiddenComponentHint,
+} = require("./input-fallback");
 const { isStopCommand } = require("./decider");
 const Live = require("./realtime");
 const BailianRealtime = require("./bailian-realtime");
@@ -237,16 +249,55 @@ async function readUiaSnapshot(fg) {
     delay(1200).then(() => null),
   ]);
 }
+const OBSERVATION_MAX_CHARS = 1400;
+const OBSERVATION_COMPRESSED_MAX_CHARS = 900;
+const OBSERVATION_LONG_LINES = 24;
+const OBSERVATION_LONG_CHARS = 700;
+function observationLimit(raw) {
+  if (
+    raw.length > OBSERVATION_LONG_CHARS ||
+    raw.split("\n").length > OBSERVATION_LONG_LINES
+  )
+    return OBSERVATION_COMPRESSED_MAX_CHARS;
+  return OBSERVATION_MAX_CHARS;
+}
+function uiaSnapshotHasElements(snapshot) {
+  return Boolean(
+    snapshot &&
+    snapshot.ok === true &&
+    Array.isArray(snapshot.elements) &&
+    snapshot.elements.length,
+  );
+}
+function hiddenComponentHint(fg, snapshot) {
+  if (uiaSnapshotHasElements(snapshot)) return "";
+  return formatHiddenComponentHint(fg);
+}
+function coordinateFallbackHint(fg, snapshot) {
+  return (
+    hiddenComponentHint(fg, snapshot) ||
+    "该控件缺少可用坐标或已失效，请重新观察并用截图 0–1000 坐标点击，或结合 OCR/视觉定位。"
+  );
+}
 async function buildObservation({ cachedOnly = false } = {}) {
   if (process.platform !== "win32") return "";
   const fg = winWindow.foregroundWindow();
+  const key = windowKey(fg);
+  const title = windowTitle(fg);
+  const cached = cachedOnly ? observationCache.getEntry(key, title) : null;
+  if (cached) return cached.text;
   let elementsText = "";
+  let source = "uia";
+  let snap = null;
   if (!cachedOnly) {
-    elementsText = await readBrowserDomText(fg);
+    elementsText = compressElements(await readBrowserDomText(fg), {
+      maxChars: OBSERVATION_MAX_CHARS,
+    });
+    if (elementsText) source = "dom";
   }
   if (!elementsText) {
     try {
-      const snap = cachedOnly
+      snap = cachedOnly
         ? await uia.getCachedSnapshot?.(fg?.hwnd)
         : await readUiaSnapshot(fg);
       if (snap && snap.ok) {
@@ -256,18 +307,28 @@ async function buildObservation({ cachedOnly = false } = {}) {
         );
         elementsText = uia.formatElements(
           uipiBlocked ? snap : { ...snap, elevated: false },
-          1400,
+          OBSERVATION_MAX_CHARS,
         );
       }
     } catch {}
   }
-  return formatActionResult({
+  if (!elementsText) {
+    const hint = hiddenComponentHint(fg, snap);
+    if (hint) elementsText = hint;
+  }
+  const compressed = compressElements(elementsText, {
+    maxChars: observationLimit(elementsText),
+  });
+  const observation = formatActionResult({
     ok: true,
     steps: [],
     note: "Initial observation",
     foreground: fg,
-    elementsText,
+    elementsText: compressed,
   });
+  if (compressed) observationCache.set(key, observation, { title, source });
+  else observationCache.invalidate(key);
+  return observation;
 }
 const UIPI_INPUT_ACTIONS = new Set([
   "move",
@@ -814,6 +875,27 @@ async function act(steps, localOnly = false) {
         status("当前窗口为管理员权限（UIPI），可能需手动操作");
     }
   }
+  let beforeScreen;
+  if (process.platform === "win32" && !localOnly) {
+    const beforeFg = winWindow.foregroundWindow();
+    let beforeElements = "";
+    try {
+      const snap = await uia.getCachedSnapshot?.(beforeFg?.hwnd);
+      if (snap?.ok) {
+        const uipiBlocked = Boolean(
+          beforeFg?.elevated && isSelfElevated() === false,
+        );
+        beforeElements = uia.formatElements(
+          uipiBlocked ? snap : { ...snap, elevated: false },
+          1400,
+        );
+      }
+    } catch {}
+    beforeScreen = screenSignature({
+      foreground: beforeFg,
+      elementsText: beforeElements,
+    });
+  }
   const bounds = driver.hypr ? await driver.monitor() : primary().bounds;
   const mode = pointerMode(config.pointerMode);
   let last = await cursor(),
@@ -939,10 +1021,48 @@ async function act(steps, localOnly = false) {
           element: s.element,
         });
         if (!res || res.ok === false) {
+          let snap = null;
+          try {
+            snap = await readUiaSnapshot(currentFg);
+          } catch {}
+          const snapEl = Array.isArray(snap?.elements)
+            ? snap.elements.find((el) => el && el.id === s.element)
+            : null;
+          const norm = snapEl?.norm || res?.norm;
+          const hint = coordinateFallbackHint(currentFg, snap);
+          if (norm) {
+            try {
+              await clickNorm(norm);
+              mark({
+                action: "box",
+                x: norm.x,
+                y: norm.y,
+                w: norm.w,
+                h: norm.h,
+                text: "#" + s.element,
+              });
+              if (!localOnly) await delay(config.slow ? 250 : 55);
+              continue;
+            } catch (error) {
+              if (error?.takeover) throw error;
+              return formatActionResult({
+                ok: false,
+                steps: validated,
+                error:
+                  (res?.error || "Element action failed") +
+                  ": " +
+                  (error?.message || error) +
+                  " · " +
+                  hint,
+                foreground: winWindow.foregroundWindow(),
+                windows: winWindow.listWindows(),
+              });
+            }
+          }
           return formatActionResult({
             ok: false,
             steps: validated,
-            error: res?.error || "Element action failed",
+            error: (res?.error || "Element action failed") + " · " + hint,
             foreground: winWindow.foregroundWindow(),
             windows: winWindow.listWindows(),
           });
@@ -976,37 +1096,118 @@ async function act(steps, localOnly = false) {
             continue;
           }
         }
-        const res = await uia.setValue({
-          hwnd: currentFg?.hwnd,
-          element: s.element,
+        let snap = null;
+        try {
+          snap = await readUiaSnapshot(currentFg);
+        } catch {}
+        const snapEl = Array.isArray(snap?.elements)
+          ? snap.elements.find((el) => el && el.id === s.element)
+          : null;
+        const element = snapEl
+          ? { ...snapEl }
+          : { id: s.element, role: "", name: "", patterns: [] };
+        const readValue = async () => {
+          try {
+            const fresh = await Promise.race([
+              uia.snapshot({
+                hwnd: currentFg?.hwnd,
+                maxNodes: 200,
+                maxDepth: 14,
+                processName: currentFg?.process,
+              }),
+              delay(1200).then(() => null),
+            ]);
+            if (!fresh || fresh.ok !== true || !Array.isArray(fresh.elements)) {
+              return null;
+            }
+            let match = null;
+            if (snapEl) {
+              match = fresh.elements.find(
+                (el) =>
+                  el &&
+                  el.id === snapEl.id &&
+                  el.role === snapEl.role &&
+                  el.name === snapEl.name,
+              );
+              if (!match) {
+                match = fresh.elements.find((el) => {
+                  if (
+                    !el ||
+                    el.role !== snapEl.role ||
+                    el.name !== snapEl.name ||
+                    el.automationId !== snapEl.automationId
+                  ) {
+                    return false;
+                  }
+                  if (!el.norm || !snapEl.norm) return false;
+                  return (
+                    Math.abs(el.norm.x - snapEl.norm.x) <= 25 &&
+                    Math.abs(el.norm.y - snapEl.norm.y) <= 25 &&
+                    Math.abs(el.norm.w - snapEl.norm.w) <= 25 &&
+                    Math.abs(el.norm.h - snapEl.norm.h) <= 25
+                  );
+                });
+              }
+            } else {
+              match = fresh.elements.find((el) => el && el.id === s.element);
+            }
+            return match && typeof match.value === "string"
+              ? match.value
+              : null;
+          } catch {
+            return null;
+          }
+        };
+        const typed = await typeIntoField({
           text: s.text,
+          element,
+          processName: currentFg?.process,
+          clickElement: async (norm) => {
+            await clickNorm(norm);
+          },
+          setValue: async (text) => {
+            const res = await uia.setValue({
+              hwnd: currentFg?.hwnd,
+              element: s.element,
+              text,
+            });
+            if (res?.ok === true && !res.fallback) return { ok: true };
+            if (res?.norm) element.norm = res.norm;
+            return {
+              ok: false,
+              error: res?.error || res?.fallback || "setValue_failed",
+            };
+          },
+          typeText: async (chunk) => {
+            await check();
+            await driver.type(chunk);
+          },
+          pressKey: async (chord) => {
+            await check();
+            await driver.press(chord);
+          },
+          readValue,
+          delay,
         });
-        if (!res || res.ok === false) {
+        if (!typed.ok) {
+          const hint = coordinateFallbackHint(currentFg, snap);
           return formatActionResult({
             ok: false,
             steps: validated,
-            error: res?.error || "Element action failed",
+            error: (typed.error || "Element action failed") + " · " + hint,
             foreground: winWindow.foregroundWindow(),
             windows: winWindow.listWindows(),
           });
         }
-        if (res.norm) {
+        if (element.norm) {
           mark({
             action: "box",
-            x: res.norm.x,
-            y: res.norm.y,
-            w: res.norm.w,
-            h: res.norm.h,
+            x: element.norm.x,
+            y: element.norm.y,
+            w: element.norm.w,
+            h: element.norm.h,
             text: "#" + s.element,
           });
-        }
-        if (res.fallback === "type" && res.norm) {
-          await clickNorm(res.norm);
-          for (const chunk of linux ? [s.text] : s.text.match(/.{1,60}/gsu)) {
-            await check();
-            await driver.type(chunk);
-            await delay(12);
-          }
         }
       }
       if (!localOnly) await delay(config.slow ? 250 : 55);
@@ -1139,23 +1340,38 @@ async function act(steps, localOnly = false) {
     warmupUia(foreground?.hwnd, foreground?.process);
     return result || "";
   }
-  let elementsText = await readBrowserDomText(foreground);
+  let elementsText = compressElements(await readBrowserDomText(foreground), {
+    maxChars: OBSERVATION_MAX_CHARS,
+  });
+  let finalSnap = null;
   if (!elementsText) {
     try {
-      const snap = await readUiaSnapshot(foreground);
-      if (snap) {
+      finalSnap = await readUiaSnapshot(foreground);
+      if (finalSnap) {
         if (foreground?.hwnd && lastDomHwnd === foreground.hwnd)
           lastDomHwnd = null;
         elementsText = uia.formatElements(
-          uipiBlocked ? snap : { ...snap, elevated: false },
-          1400,
+          uipiBlocked ? finalSnap : { ...finalSnap, elevated: false },
+          OBSERVATION_MAX_CHARS,
         );
       }
     } catch {
       elementsText = "";
     }
   }
+  if (!elementsText) {
+    const hint = hiddenComponentHint(foreground, finalSnap);
+    if (hint) elementsText = hint;
+  }
+  elementsText = compressElements(elementsText, {
+    maxChars: observationLimit(elementsText),
+  });
+  observationCache.invalidate(windowKey(foreground));
   warmupUia(foreground?.hwnd, foreground?.process);
+  const changed =
+    beforeScreen === undefined
+      ? undefined
+      : screenSignature({ foreground, elementsText }) !== beforeScreen;
   return formatActionResult({
     ok: true,
     steps: validated,
@@ -1163,6 +1379,7 @@ async function act(steps, localOnly = false) {
     foreground,
     windows: listedWindows,
     elementsText,
+    changed,
   });
 }
 function configured() {
@@ -1242,7 +1459,7 @@ function connect() {
     model: modelSettings(config)[mode],
     resolveProxy: (url) => session.defaultSession.resolveProxy(url),
     ...(mode === "custom" ? { baseUrl: config.customBaseUrl } : {}),
-    ...(mode === "gemini" || mode === "routerlive"
+    ...(mode === "gemini" || mode === "routerlive" || mode === "api"
       ? {
           observe: () => buildObservation({ cachedOnly: true }),
         }
@@ -1281,9 +1498,10 @@ function connect() {
     cancel,
     shortcuts,
     act,
-    done: (message) =>
+    done: (message, options = {}) =>
       finish(message, {
         speak:
+          !options?.silent &&
           mode !== "minicpm" &&
           mode !== "bailian" &&
           mode !== "gemini" &&
@@ -1499,12 +1717,20 @@ ipcMain.on("command", async (_, input) => {
   tts.stop();
   const step = shortcuts.match(input, config.language);
   let directEl = null;
+  let route = null;
   if (!step && process.platform === "win32") {
     const fg = winWindow.foregroundWindow();
     const snap = uia.getCachedSnapshot?.(fg?.hwnd);
     directEl = uia.matchElementCommand?.(input, snap) || null;
+    if (!directEl)
+      route = autonomy.routeUtterance(input, autonomyContext(fg, snap));
   }
-  if (!step && !directEl && !configured()) {
+  if (
+    !step &&
+    !directEl &&
+    (!route || route.kind === "none") &&
+    !configured()
+  ) {
     ui("setup", input);
     return;
   }
@@ -1537,6 +1763,10 @@ ipcMain.on("command", async (_, input) => {
             : `已点击：${directEl.name}`,
         );
       }
+    } else if (route && route.kind !== "none") {
+      status(autonomy.explainRoute(route));
+      const result = await act(routeSteps(route), true);
+      if (token === epoch) finish(routeDoneMessage(route, result));
     } else {
       const client = connect();
       await client.ask(input).catch((e) => client.fail(e.message));
@@ -1545,6 +1775,52 @@ ipcMain.on("command", async (_, input) => {
     if (token === epoch) stop(e.message);
   }
 });
+// Zero-token autonomy router context: map the cached UIA snapshot into the
+// shape autonomy-router.js expects so short, unambiguous utterances never
+// reach the model.
+function autonomyContext(fg, snap) {
+  const elements = Array.isArray(snap?.elements) ? snap.elements : [];
+  const interactive = new Set(
+    (uia.interactiveElements?.(snap) || []).map((el) => el.id),
+  );
+  return {
+    platform: "win32",
+    foreground: fg,
+    cachedElements: elements
+      .filter((el) => el && Number.isInteger(el.id))
+      .map((el) => ({
+        index: el.id,
+        name: el.name || "",
+        role: el.role || "",
+        clickable: interactive.has(el.id),
+        editable: el.role === "edit",
+        enabled: el.enabled !== false,
+      })),
+    language: config.language,
+  };
+}
+function routeSteps(route) {
+  if (route.kind === "l0_click" || route.kind === "l0_type")
+    return [route.step];
+  if (route.kind === "web_search" || route.kind === "navigate")
+    return [{ action: "navigate", text: route.url }];
+  return [{ action: "open", text: route.text }];
+}
+function routeDoneMessage(route, result) {
+  if (typeof result === "string" && result.startsWith("FAILED:")) return result;
+  switch (route.kind) {
+    case "l0_click":
+      return `已点击：${route.step.text}`;
+    case "l0_type":
+      return "已输入文本";
+    case "web_search":
+      return "已打开搜索结果";
+    case "open_app":
+      return `已打开：${route.text}`;
+    default:
+      return "已打开网页";
+  }
+}
 function windowFor(file, options) {
   const win = new BrowserWindow({
     frame: false,
