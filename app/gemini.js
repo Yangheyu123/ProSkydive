@@ -7,6 +7,7 @@ const { isLoud } = require("./speech");
 const { google, router } = require("./gemini-wire");
 const { liveModels } = require("./providers");
 const { resolveProxyAgent } = require("./proxy-agent");
+const { NetworkGuard, classifyFailure } = require("./network-guard");
 
 const jpeg = "data:image/jpeg;base64,";
 const frameInterval = 1000;
@@ -105,6 +106,15 @@ class Gemini {
     );
     this.rate = this.wire.rate;
     this.seen = new Set();
+    this.guard =
+      callbacks.networkGuard ||
+      (typeof callbacks.resolveProxy === "function"
+        ? new NetworkGuard()
+        : null);
+    this.candidate = null;
+    this.heartbeat = null;
+    this.pingPending = false;
+    this.reconnecting = false;
   }
   async voiceReady() {
     await this.connect();
@@ -114,6 +124,7 @@ class Gemini {
     return (this.connection ??= this.open());
   }
   async open(retry = true) {
+    if (this.guard) return this.openGuarded(retry);
     const { url, headers } = this.wire;
     const agent =
       this.Socket === WebSocket
@@ -211,6 +222,280 @@ class Gemini {
         if (this.ready) this.receive(event).catch((e) => fail(e.message));
       });
     });
+  }
+  async openGuarded(retry = true) {
+    const maxAttempts = retry ? 5 : 1;
+    const excluded = [];
+    let lastVerdict = null;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      if (this.closed) return;
+      let picked;
+      try {
+        const options = {
+          resolveProxy: this.resolveProxy,
+          excludeIds: excluded,
+          probeLocalPorts: attempt > 0,
+        };
+        picked = await this.guard.pickProxyAgent(this.wire.url, options);
+        if (picked.candidate?.type === "direct") {
+          picked = await this.guard.pickProxyAgent(this.wire.url, {
+            ...options,
+            probeLocalPorts: true,
+          });
+        }
+      } catch (error) {
+        lastVerdict = classifyFailure(null, "", error);
+        break;
+      }
+      if (this.closed) return;
+      const { agent, candidate } = picked;
+      const result = await this.trySocket(agent, candidate);
+      if (this.closed) return;
+      if (result.ok) {
+        this.guard.markSuccess(candidate);
+        this.candidate = candidate;
+        return;
+      }
+      if (result.closed) return;
+      lastVerdict = result.verdict;
+      excluded.push(candidate.id);
+      const kind = result.verdict.kind;
+      if (kind === "auth" || kind === "quota" || kind === "api") {
+        this.guard.markFailure(candidate, kind);
+        this.disconnect();
+        throw Error(result.verdict.message);
+      }
+      if (kind === "region") this.guard.markFailure(candidate, "region");
+      else this.guard.markFailure(candidate, "transient");
+      if (attempt + 1 < maxAttempts) {
+        this.status?.(
+          kind === "region"
+            ? "代理出口受限，正在自动切换备用网络通道…"
+            : "网络连接异常，正在自动切换备用网络通道…",
+        );
+        await delay(attempt === 0 ? 100 : 300);
+      }
+    }
+    const verdict =
+      lastVerdict ||
+      classifyFailure(null, "", Error("No available network channel."));
+    const message =
+      excluded.length > 1
+        ? `${verdict.message}（已自动切换尝试 ${excluded.length} 个通道）`
+        : verdict.message;
+    this.disconnect();
+    throw Error(message);
+  }
+  trySocket(agent, candidate) {
+    return new Promise((resolve) => {
+      if (this.closed) {
+        resolve({ ok: false, closed: true });
+        return;
+      }
+      const { url, headers } = this.wire;
+      const ws = (this.ws = new this.Socket(url, {
+        headers,
+        ...(agent ? { agent } : {}),
+        perMessageDeflate: false,
+        handshakeTimeout: 10000,
+      }));
+      let settled = false;
+      let established = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        if (this.ws === ws) this.ws = null;
+        try {
+          if (typeof ws.terminate === "function") ws.terminate();
+          else ws.close();
+        } catch {}
+        resolve({
+          ok: false,
+          verdict: classifyFailure(
+            null,
+            "",
+            Object.assign(Error("connection timed out"), { code: "ETIMEDOUT" }),
+          ),
+        });
+      }, 15000);
+      if (timer.unref) timer.unref();
+      const rejectAttempt = (verdict) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (this.ws === ws) this.ws = null;
+        try {
+          if (typeof ws.terminate === "function") ws.terminate();
+          else ws.close();
+        } catch {}
+        resolve({ ok: false, verdict });
+      };
+      const runtimeFail = (message) => {
+        if (this.closed || ws !== this.ws) return;
+        this.fail(message);
+      };
+      ws.on("open", () => {
+        if (ws === this.ws && !this.closed && this.direct) {
+          this.send(this.wire.setup(this.handle));
+        }
+      });
+      ws.on("error", (err) => {
+        if (!established) rejectAttempt(classifyFailure(null, "", err));
+      });
+      ws.on("unexpected-response", (_, res) => {
+        if (settled) {
+          res.resume?.();
+          return;
+        }
+        const chunks = [];
+        let size = 0;
+        res.on("data", (chunk) => {
+          if (size < 65536) chunks.push(Buffer.from(chunk));
+          size += chunk.length;
+        });
+        let completed = false;
+        const verify = () => {
+          if (completed) return;
+          completed = true;
+          rejectAttempt(
+            classifyFailure(
+              res.statusCode,
+              Buffer.concat(chunks).toString("utf8"),
+            ),
+          );
+        };
+        res.once("end", verify);
+        res.once("close", verify);
+        res.once("error", verify);
+      });
+      ws.on("pong", () => {
+        if (ws === this.ws) this.pingPending = false;
+      });
+      ws.on("close", (code) => {
+        if (!established) {
+          rejectAttempt(
+            classifyFailure(
+              1006,
+              "",
+              Object.assign(Error(`connection closed (${code})`), {
+                code: 1006,
+              }),
+            ),
+          );
+          return;
+        }
+        if (this.closed || ws !== this.ws) return;
+        this.onUnexpectedDisconnect();
+      });
+      ws.on("message", (data) => {
+        if (this.closed || ws !== this.ws) return;
+        let event;
+        try {
+          event = this.wire.read(JSON.parse(data));
+        } catch {
+          return runtimeFail("Invalid Gemini Live message.");
+        }
+        if (event.error) {
+          return runtimeFail(
+            "Gemini Live request failed. Check model access and quota.",
+          );
+        }
+        if (event.setup) return this.send(this.wire.setup(this.handle));
+        if (event.ready && !established) {
+          established = true;
+          settled = true;
+          clearTimeout(timer);
+          this.ready = true;
+          this.finishConnect = null;
+          this.screen = new ScreenStream(
+            this.frame,
+            (data) => this.send(this.wire.image(data)),
+            (e) => runtimeFail(e.message),
+          );
+          this.startHeartbeat(ws);
+          if (this.streaming) this.startVideo();
+          resolve({ ok: true, candidate });
+          return;
+        }
+        if (this.ready) {
+          this.receive(event).catch((e) => runtimeFail(e.message));
+        }
+      });
+    });
+  }
+  startHeartbeat(ws) {
+    this.clearHeartbeat();
+    if (typeof ws.ping !== "function") return;
+    this.heartbeat = setInterval(() => {
+      if (this.closed || ws !== this.ws || ws.readyState !== 1) return;
+      if (this.pingPending) {
+        this.pingPending = false;
+        try {
+          if (typeof ws.terminate === "function") ws.terminate();
+          else ws.close();
+        } catch {}
+        return;
+      }
+      this.pingPending = true;
+      try {
+        ws.ping();
+      } catch {
+        this.pingPending = false;
+      }
+    }, 10000);
+    if (this.heartbeat.unref) this.heartbeat.unref();
+  }
+  clearHeartbeat() {
+    clearInterval(this.heartbeat);
+    this.heartbeat = null;
+    this.pingPending = false;
+  }
+  onUnexpectedDisconnect() {
+    if (this.closed) return;
+    if (this.guard && this.candidate) {
+      this.guard.markFailure(this.candidate, "transient");
+    }
+    this.candidate = null;
+    this.clearHeartbeat();
+    clearTimeout(this.timeout);
+    clearTimeout(this.timer);
+    this.screen?.close();
+    this.screen = null;
+    this.ready = false;
+    this.speaking = false;
+    const ws = this.ws;
+    this.ws = null;
+    try {
+      if (typeof ws?.terminate === "function") ws.terminate();
+    } catch {}
+    this.turn?.controller.abort();
+    this.turn = null;
+    this.onAudioDone?.();
+    this.connection = null;
+    if (this.reconnecting) return;
+    if (!this.guard) {
+      this.fail("Gemini Live disconnected. Start again to reconnect.");
+      return;
+    }
+    this.reconnecting = true;
+    this.status?.("网络连接中断，正在自动切换代理通道重连…");
+    const run = (async () => {
+      try {
+        await delay(300);
+        if (this.closed) return;
+        await this.openGuarded();
+        if (!this.closed) {
+          this.connection = Promise.resolve();
+          this.status?.("已自动切换网络通道并恢复连接");
+        }
+      } catch (err) {
+        if (!this.closed) this.fail(err.message || "网络重连失败。");
+      } finally {
+        if (this.connection === run) this.connection = null;
+        this.reconnecting = false;
+      }
+    })();
+    this.connection = run;
   }
   send(message) {
     if (this.ws?.readyState === 1) this.ws.send(JSON.stringify(message));
@@ -517,6 +802,8 @@ class Gemini {
     if (this.streaming) this.connect().catch((e) => this.fail(e.message));
   }
   disconnect() {
+    this.clearHeartbeat();
+    this.candidate = null;
     clearTimeout(this.timeout);
     clearTimeout(this.timer);
     this.screen?.close();

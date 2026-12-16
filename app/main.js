@@ -67,6 +67,7 @@ const {
   alignWindowsPointer,
 } = require("./input-guard");
 const { closeLabelWorker } = require("./pointing");
+const { guard: networkGuard } = require("./network-guard");
 const { SpeechOutput } = require("./tts");
 const {
   resolveTtsConfig,
@@ -1317,6 +1318,19 @@ function connect() {
   }));
 }
 ipcMain.handle("settings", settings);
+ipcMain.handle("networkDiagnose", async () => {
+  const mode = provider();
+  const key = mode === "gemini" ? apiKey() : "";
+  return networkGuard.diagnose({
+    targetUrl:
+      mode === "routerlive"
+        ? "wss://openrouter.ai/api/alpha/realtime"
+        : "wss://generativelanguage.googleapis.com/ws",
+    resolveProxy: (url) => session.defaultSession.resolveProxy(url),
+    apiKey: key || undefined,
+    direct: mode === "gemini" && !!key,
+  });
+});
 ipcMain.handle("localModels", (_, id) => discover(id));
 ipcMain.handle("localGuide", () =>
   shell.openExternal(

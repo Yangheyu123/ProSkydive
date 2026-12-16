@@ -25,6 +25,7 @@ contextBridge.exposeInMainWorld("sky", {
         "voice",
         "save",
         "settings",
+        "networkDiagnose",
         "checkUpdates",
         "automaticUpdates",
         "pointerMode",
