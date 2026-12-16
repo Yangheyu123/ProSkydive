@@ -63,7 +63,7 @@ test("fast path uses exact commands and preserves literal content", () => {
 test("reject malformed actions before executing a batch", () => {
   for (const step of [
     { action: "shell" },
-    { action: "open", text: "__proto__" },
+    { action: "open", text: "cmd; calc" },
     { action: "move", x: -1, y: 0 },
     { action: "click", x: 3 },
     { action: "box", x: 900, y: 30, w: 200, h: 5 },
@@ -73,6 +73,42 @@ test("reject malformed actions before executing a batch", () => {
   ])
     assert.throws(() => validate([{ action: "click" }, step]));
   validate([local("screenshot"), local("record 3")]);
+});
+test("open accepts any safe installed app and navigate accepts only http(s) URLs", () => {
+  for (const text of ["Notion", "Steam", "剪映", "微信", "browser"])
+    assert.equal(validate([{ action: "open", text }])[0].text, text);
+  for (const text of [
+    "powershell",
+    "PowerShell.exe",
+    "cmd",
+    "cmd; calc",
+    "wscript",
+    "C:\\Windows\\System32\\cmd.exe",
+    "/tmp",
+    "",
+    "a".repeat(81),
+  ])
+    assert.throws(
+      () => validate([{ action: "open", text }]),
+      /Unsupported app|Invalid text/,
+      text,
+    );
+  validate([
+    { action: "navigate", text: "https://example.com/a?b=1" },
+    { action: "navigate", text: "http://localhost:3000" },
+  ]);
+  for (const text of [
+    "javascript:alert(1)",
+    "file:///C:/Windows/System32",
+    "ftp://example.com",
+    "https://",
+    "not a url",
+  ])
+    assert.throws(
+      () => validate([{ action: "navigate", text }]),
+      /Invalid URL/,
+      text,
+    );
 });
 test("cold request queues behind configuration and batches feedback on same socket", async () => {
   const { client, events, ws } = setup();

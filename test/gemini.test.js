@@ -97,6 +97,13 @@ test("Google setup blocks media until handshake and typed input starts no backgr
     "NON_BLOCKING",
   );
   assert.match(config.systemInstruction.parts[0].text, /test preferences/);
+  assert.doesNotMatch(
+    config.systemInstruction.parts[0].text,
+    /Ask before sending/,
+  );
+  assert.match(config.systemInstruction.parts[0].text, /desktop tool/);
+  assert.match(config.systemInstruction.parts[0].text, /click_element/);
+  assert.match(config.systemInstruction.parts[0].text, /close_window/);
   assert.deepEqual(config.contextWindowCompression, { slidingWindow: {} });
   ws.message({ setupComplete: {} });
   await asking;
@@ -113,6 +120,31 @@ test("Google setup blocks media until handshake and typed input starts no backgr
   });
   assert.deepEqual(answers, ["Blue."]);
 });
+test("Gemini ask attaches warm observe context and ignores observe failures", async (t) => {
+  const context = "Foreground: notepad\nInteractive elements:\n#1 发送";
+  const { bot } = setup(t, "gemini", {
+    observe: async () => context,
+  });
+  const ws = await start(bot);
+  await bot.ask("点击发送");
+  assert.equal(
+    ws.sent.at(-1).clientContent.turns[0].parts[1].text,
+    "点击发送\n\n[Current desktop context]\n" + context,
+  );
+  const failing = setup(t, "gemini", {
+    observe: async () => {
+      throw Error("UIA unavailable");
+    },
+  });
+  const ws2 = await start(failing.bot);
+  await failing.bot.ask("What color?");
+  assert.equal(
+    ws2.sent.at(-1).clientContent.turns[0].parts[1].text,
+    "What color?",
+  );
+  assert.deepEqual(failing.errors, []);
+});
+
 test("live video suppresses duplicate frames and keeps streaming while a tool runs", async (t) => {
   let view = blue,
     release;

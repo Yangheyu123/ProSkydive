@@ -87,6 +87,8 @@ test("Gemini Live setup injects precision control rules into the system prompt",
   assert.match(text, /alt\+f4/);
   assert.match(text, /Foreground/);
   assert.match(text, /test preferences/);
+  assert.doesNotMatch(text, /Ask before sending/);
+  assert.match(text, /desktop tool/);
 });
 
 test("Gemini Live passes structured act results through unchanged and falls back only when empty", async (t) => {
