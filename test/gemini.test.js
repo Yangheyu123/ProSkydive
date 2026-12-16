@@ -488,6 +488,61 @@ test("Stop while checking a label prevents a late mark", async (t) => {
   assert.equal(actions.length, 0);
 });
 
+test("a long desktop batch suspends the 30s deadline and resumes it afterwards", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const answers = [];
+  const failures = [];
+  let release;
+  const bot = new Gemini(
+    "sk-or-test",
+    {
+      provider: "routerlive",
+      model: defaults.routerlive,
+      preferences: "",
+      frame: async () => blue,
+      arm() {},
+      cancel() {},
+      status() {},
+      done: (text) => answers.push(text),
+      error: (text) => failures.push(text),
+      act: () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+    },
+    Socket,
+  );
+  t.after(() => bot.close());
+  const ws = await start(bot);
+  await bot.ask("click the thing");
+  ws.message({
+    type: "response.done",
+    response: {
+      status: "completed",
+      output: [
+        {
+          type: "function_call",
+          name: "desktop",
+          status: "completed",
+          call_id: "deadline-one",
+          arguments: JSON.stringify({ steps: label }),
+        },
+      ],
+    },
+  });
+  await flush();
+  // The turn deadline armed by begin() must be suspended while act() runs.
+  t.mock.timers.tick(45000);
+  assert.deepEqual(failures, []);
+  release("Executed");
+  await flush();
+  await flush();
+  // After the action returns the deadline is refreshed and enforced again.
+  t.mock.timers.tick(30000);
+  assert.deepEqual(answers, []);
+  assert.match(failures.at(-1), /timed out/);
+});
+
 test("only unique, confident, whole lines can refine a label", () => {
   const { matchLabel } = require("../app/pointing");
   const word = {

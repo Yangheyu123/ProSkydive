@@ -8,6 +8,54 @@ const CSC_PATH = "C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe";
 const HELPER_PREFIX = "proskydive-uia-helper-";
 const DEFAULT_IDLE_MS = 180000;
 const DEFAULT_TIMEOUT_MS = 8000;
+const DEFAULT_CACHE_TTL_MS = 15000;
+const MAX_CACHE_ENTRIES = 12;
+const CUSTOM_DRAWN_PROCESSES = new Set(["wechat", "weixin", "qq"]);
+const MAX_COMMAND_CHARS = 14;
+const COMPOUND_PATTERN = /(?:然后|并且|并|再|\b(?:and|then)\b)/i;
+const CLICK_VERB_ZH =
+  /^(?:请|麻烦你|麻烦|帮我|劳驾|能不能|可以|给我)?(?:点击|单击|点一下|点下|点|按一下|按下|按)/u;
+const CLICK_VERB_EN =
+  /^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+|help\s+me\s+)?(?:click|press|tap|push|hit)\s+(?:on\s+|at\s+|the\s+|a\s+|an\s+)*/i;
+const TARGET_LEADING_ZH = /^(?:这个|那个|该|一下)+/u;
+const TARGET_TRAILING_ZH =
+  /(?:按钮|按键|控件|图标|这个|那个|一下|吧|啊|呀|哦|呗|了)+$/u;
+const TARGET_TRAILING_EN =
+  /\s+(?:button|btn|icon|link|menu|tab|item|key|element)$/i;
+const NOISE_TARGETS = new Set([
+  "it",
+  "this",
+  "that",
+  "them",
+  "here",
+  "there",
+  "它",
+  "他",
+  "她",
+  "这里",
+  "那里",
+]);
+const INTERACTIVE_ROLES = new Set([
+  "button",
+  "edit",
+  "hyperlink",
+  "menuitem",
+  "tabitem",
+  "listitem",
+  "checkbox",
+  "radiobutton",
+  "combobox",
+  "treeitem",
+  "slider",
+  "document",
+  "toolbar",
+]);
+const CLICKABLE_PATTERNS = new Set([
+  "invoke",
+  "toggle",
+  "selectionitem",
+  "expandcollapse",
+]);
 const HELPER_REFERENCES = [
   ["System.dll", ""],
   ["System.Core.dll", ""],
@@ -66,6 +114,104 @@ function formatElements(snapshot, maxChars = 1800) {
   return lines.join("\n");
 }
 
+function isCustomDrawnProcess(processName) {
+  const raw = String(processName ?? "")
+    .normalize("NFC")
+    .trim()
+    .toLowerCase();
+  if (!raw) return false;
+  const base = raw.split(/[\\/]/).pop() || "";
+  const stem = base.replace(/\.exe$/, "");
+  return CUSTOM_DRAWN_PROCESSES.has(stem);
+}
+
+function normalizeUtterance(value) {
+  return String(value ?? "")
+    .normalize("NFC")
+    .toLowerCase()
+    .replace(/[\u2018\u2019\u02bc]/g, "'")
+    .replace(/[\p{P}\p{S}]+/gu, " ")
+    .replace(/\s+/gu, " ")
+    .trim();
+}
+
+function stripWakePrefix(text) {
+  return text.replace(/^(?:(?:hey|ok|okay)\s+)?(?:open\s*sky|opensky)\s+/, "");
+}
+
+function extractClickTarget(normalized) {
+  let rest = null;
+  const zhMatch = CLICK_VERB_ZH.exec(normalized);
+  if (zhMatch) {
+    rest = normalized.slice(zhMatch[0].length);
+  } else {
+    const enMatch = CLICK_VERB_EN.exec(normalized);
+    if (enMatch) rest = normalized.slice(enMatch[0].length);
+  }
+  if (rest == null) return null;
+  rest = rest.replace(TARGET_LEADING_ZH, "").trim();
+  rest = rest.replace(TARGET_TRAILING_ZH, "").trim();
+  rest = rest.replace(TARGET_TRAILING_EN, "").trim();
+  if (!rest || NOISE_TARGETS.has(rest)) return null;
+  return rest;
+}
+
+function interactiveElements(snapshot) {
+  if (!snapshot || snapshot.ok !== true || !Array.isArray(snapshot.elements))
+    return [];
+  const result = [];
+  for (const element of snapshot.elements) {
+    if (!element || !Number.isInteger(element.id)) continue;
+    if (element.enabled === false) continue;
+    const patterns = Array.isArray(element.patterns) ? element.patterns : [];
+    const role = typeof element.role === "string" ? element.role : "";
+    const clickable =
+      patterns.some((pattern) => CLICKABLE_PATTERNS.has(pattern)) ||
+      INTERACTIVE_ROLES.has(role);
+    if (!clickable) continue;
+    result.push(element);
+  }
+  return result;
+}
+
+function findClickMatch(target, elements) {
+  const needle = String(target ?? "")
+    .trim()
+    .toLowerCase();
+  if (!needle) return null;
+  const exact = [];
+  const prefix = [];
+  const contains = [];
+  for (const element of elements) {
+    const name = String(element.name ?? "")
+      .trim()
+      .toLowerCase();
+    if (!name) continue;
+    if (name === needle) exact.push(element);
+    else if (name.startsWith(needle)) prefix.push(element);
+    else if (name.includes(needle)) contains.push(element);
+  }
+  const tier = exact.length ? exact : prefix.length ? prefix : contains;
+  if (tier.length !== 1) return null;
+  const match = tier[0];
+  return {
+    action: "click_element",
+    element: match.id,
+    name: match.name,
+    role: match.role,
+  };
+}
+
+function matchElementCommand(utterance, snapshot) {
+  const normalized = stripWakePrefix(normalizeUtterance(utterance));
+  if (!normalized) return null;
+  if (COMPOUND_PATTERN.test(normalized)) return null;
+  if ([...normalized].length > MAX_COMMAND_CHARS) return null;
+  const target = extractClickTarget(normalized);
+  if (!target) return null;
+  return findClickMatch(target, interactiveElements(snapshot));
+}
+
 class UiaClient {
   constructor(options = {}) {
     this.platform = options.platform || process.platform;
@@ -88,6 +234,9 @@ class UiaClient {
     this.idleTimer = null;
     this.unsupported = false;
     this.lastError = null;
+    this.cacheTtlMs = options.cacheTtlMs ?? DEFAULT_CACHE_TTL_MS;
+    this.cache = new Map();
+    this.warmingUp = new Map();
   }
 
   ensureHelper() {
@@ -327,6 +476,8 @@ class UiaClient {
   }
 
   snapshot(options = {}) {
+    if (isCustomDrawnProcess(options.processName))
+      return Promise.resolve({ ok: false, skipped: "custom_drawn" });
     const payload = {
       cmd: "snapshot",
       hwnd: options.hwnd == null ? "" : String(options.hwnd),
@@ -339,20 +490,96 @@ class UiaClient {
   }
 
   invoke(options = {}) {
+    const hwnd = options.hwnd == null ? "" : String(options.hwnd);
     return this._request({
       cmd: "invoke",
-      hwnd: options.hwnd == null ? "" : String(options.hwnd),
+      hwnd,
       element: Math.trunc(Number(options.element) || 0),
+    }).then((result) => {
+      if (result && result.ok === true) this.cache.delete(hwnd);
+      return result;
     });
   }
 
   setValue(options = {}) {
+    const hwnd = options.hwnd == null ? "" : String(options.hwnd);
     return this._request({
       cmd: "setValue",
-      hwnd: options.hwnd == null ? "" : String(options.hwnd),
+      hwnd,
       element: Math.trunc(Number(options.element) || 0),
       text: options.text == null ? "" : String(options.text),
+    }).then((result) => {
+      if (result && result.ok === true) this.cache.delete(hwnd);
+      return result;
     });
+  }
+
+  async preload() {
+    if (this.platform !== "win32") return false;
+    try {
+      await this._ensureProcess();
+    } catch {
+      return false;
+    }
+    return Boolean(
+      this.proc && this.proc.exitCode == null && !this.proc.killed,
+    );
+  }
+
+  warmup(hwnd, { processName } = {}) {
+    const key = String(hwnd ?? "").trim();
+    if (!key || key === "0") return Promise.resolve(false);
+    if (isCustomDrawnProcess(processName)) return Promise.resolve(false);
+    const cached = this.cache.get(key);
+    if (cached && Date.now() - cached.at < this.cacheTtlMs)
+      return Promise.resolve(true);
+    const inFlight = this.warmingUp.get(key);
+    if (inFlight) return inFlight;
+    const promise = (async () => {
+      try {
+        const snapshot = await this.snapshot({ hwnd: key });
+        if (snapshot && snapshot.ok === true) {
+          this.cache.set(key, { at: Date.now(), snapshot });
+          this._pruneCache();
+          return true;
+        }
+        this.cache.delete(key);
+        return false;
+      } catch {
+        return false;
+      } finally {
+        this.warmingUp.delete(key);
+      }
+    })();
+    this.warmingUp.set(key, promise);
+    return promise;
+  }
+
+  getCachedSnapshot(hwnd, maxAgeMs = this.cacheTtlMs) {
+    const key = String(hwnd ?? "").trim();
+    if (!key) return null;
+    const entry = this.cache.get(key);
+    if (!entry) return null;
+    const maxAge = Number.isFinite(maxAgeMs) ? maxAgeMs : this.cacheTtlMs;
+    if (Date.now() - entry.at > maxAge) return null;
+    return entry.snapshot;
+  }
+
+  invalidateCache(hwnd) {
+    const key = String(hwnd ?? "").trim();
+    if (!key) {
+      this.cache.clear();
+      return;
+    }
+    this.cache.delete(key);
+  }
+
+  _pruneCache(maxEntries = MAX_CACHE_ENTRIES) {
+    if (this.cache.size <= maxEntries) return;
+    const oldest = [...this.cache.entries()]
+      .sort((a, b) => a[1].at - b[1].at)
+      .slice(0, this.cache.size - maxEntries);
+    for (const [key] of oldest) this.cache.delete(key);
   }
 
   close() {
@@ -372,8 +599,15 @@ module.exports = {
   UiaClient,
   defaultClient,
   formatElements,
+  matchElementCommand,
+  isCustomDrawnProcess,
   snapshot: (options) => defaultClient.snapshot(options),
   invoke: (options) => defaultClient.invoke(options),
   setValue: (options) => defaultClient.setValue(options),
+  preload: () => defaultClient.preload(),
+  warmup: (hwnd, options) => defaultClient.warmup(hwnd, options),
+  getCachedSnapshot: (hwnd, maxAgeMs) =>
+    defaultClient.getCachedSnapshot(hwnd, maxAgeMs),
+  invalidateCache: (hwnd) => defaultClient.invalidateCache(hwnd),
   close: () => defaultClient.close(),
 };

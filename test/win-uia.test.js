@@ -1,7 +1,12 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
-const { UiaClient, formatElements } = require("../app/win-uia");
+const {
+  UiaClient,
+  formatElements,
+  matchElementCommand,
+  isCustomDrawnProcess,
+} = require("../app/win-uia");
 
 function createFakeSpawn(onRequest) {
   const children = [];
@@ -330,13 +335,421 @@ test("degrades gracefully on non-Windows platforms and compile failures", async 
   await brokenClient.close();
 });
 
+test("preload boots the resident helper once and degrades gracefully", async () => {
+  const spawn = createFakeSpawn((request) => ({
+    id: request.id,
+    ok: true,
+    hwnd: request.hwnd,
+    elements: [],
+  }));
+  const linuxClient = new UiaClient({ platform: "linux", spawn });
+  assert.equal(await linuxClient.preload(), false);
+  assert.equal(spawn.children.length, 0);
+  await linuxClient.close();
+
+  const client = mockClient(spawn);
+  const [first, second] = await Promise.all([
+    client.preload(),
+    client.preload(),
+  ]);
+  assert.equal(first, true);
+  assert.equal(second, true);
+  assert.equal(spawn.children.length, 1);
+  const snap = await client.snapshot({ hwnd: "7" });
+  assert.equal(snap.ok, true);
+  assert.equal(
+    spawn.children.length,
+    1,
+    "snapshot must reuse the resident helper",
+  );
+  await client.close();
+
+  const broken = new UiaClient({
+    platform: "win32",
+    spawn,
+    compileHelper: async () => {
+      throw new Error("csc failed");
+    },
+  });
+  assert.equal(await broken.preload(), false);
+  assert.equal(spawn.children.length, 1, "failed preload must not spawn");
+  await broken.close();
+});
+
+test("custom-drawn blacklist short-circuits snapshot and warmup", async () => {
+  const spawn = createFakeSpawn((request) => ({
+    id: request.id,
+    ok: true,
+    hwnd: request.hwnd,
+    elements: [],
+  }));
+  const client = mockClient(spawn);
+  for (const name of [
+    "wechat.exe",
+    "WeChat",
+    "C:\\Apps\\Weixin.exe",
+    "qq.exe",
+    "QQ",
+  ]) {
+    assert.deepEqual(
+      await client.snapshot({ hwnd: "1", processName: name }),
+      { ok: false, skipped: "custom_drawn" },
+      name,
+    );
+  }
+  assert.equal(spawn.children.length, 0, "blacklisted windows must not spawn");
+  assert.equal(await client.warmup("9", { processName: "wechat.exe" }), false);
+  assert.equal(client.getCachedSnapshot("9"), null);
+  assert.equal(isCustomDrawnProcess("weixin"), true);
+  assert.equal(isCustomDrawnProcess("notepad.exe"), false);
+  assert.equal(isCustomDrawnProcess(""), false);
+  const allowed = await client.snapshot({
+    hwnd: "1",
+    processName: "chrome.exe",
+  });
+  assert.equal(allowed.ok, true);
+  assert.equal(spawn.children.length, 1);
+  await client.close();
+});
+
+test("warmup dedupes concurrent fetches, caches and invalidates", async () => {
+  const held = [];
+  const snapshotResponse = {
+    ok: true,
+    hwnd: "77",
+    title: "Demo",
+    elements: [
+      {
+        id: 1,
+        role: "button",
+        name: "Send",
+        enabled: true,
+        patterns: ["invoke"],
+      },
+    ],
+  };
+  const spawn = createFakeSpawn((request, child) => {
+    if (request.cmd === "snapshot") {
+      held.push({ request, child });
+      if (held.length > 1)
+        child.respond({ ...snapshotResponse, id: request.id });
+      return undefined;
+    }
+    return { id: request.id, ok: true };
+  });
+  const client = mockClient(spawn, { cacheTtlMs: 30000 });
+  const first = client.warmup("77");
+  const second = client.warmup("77");
+  assert.equal(second, first, "concurrent warmups must share one promise");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(held.length, 1, "concurrent warmups must fetch once");
+  held[0].child.respond({ ...snapshotResponse, id: held[0].request.id });
+  assert.equal(await first, true);
+  assert.equal(await second, true);
+  const cached = client.getCachedSnapshot("77");
+  assert.ok(cached && cached.ok === true);
+  assert.equal(cached.hwnd, "77");
+  assert.equal(client.getCachedSnapshot("unknown"), null);
+
+  const invoke = await client.invoke({ hwnd: "77", element: 1 });
+  assert.equal(invoke.ok, true);
+  assert.equal(
+    client.getCachedSnapshot("77"),
+    null,
+    "successful invokes must invalidate the cache",
+  );
+
+  assert.equal(await client.warmup("77"), true);
+  assert.ok(client.getCachedSnapshot("77"));
+  client.invalidateCache("77");
+  assert.equal(client.getCachedSnapshot("77"), null);
+  client.invalidateCache();
+  assert.equal(client.cache.size, 0);
+  await client.close();
+});
+
+test("getCachedSnapshot honors TTL and per-call maxAgeMs", async () => {
+  const spawn = createFakeSpawn((request) => ({
+    id: request.id,
+    ok: true,
+    hwnd: request.hwnd,
+    elements: [],
+  }));
+  const client = mockClient(spawn, { cacheTtlMs: 40 });
+  assert.equal(await client.warmup("42"), true);
+  assert.ok(client.getCachedSnapshot("42"));
+  assert.ok(client.getCachedSnapshot("42", 1000));
+  await new Promise((resolve) => setTimeout(resolve, 70));
+  assert.equal(client.getCachedSnapshot("42"), null);
+  assert.equal(client.getCachedSnapshot("42", 10), null);
+  assert.equal(await client.warmup("42"), true, "expired entries refetch");
+  const snapshotWrites = spawn.children[0].stdin.written.filter((chunk) =>
+    chunk.includes('"cmd":"snapshot"'),
+  ).length;
+  assert.equal(snapshotWrites, 2);
+  assert.equal(await client.warmup("42"), true, "fresh entries do not refetch");
+  assert.equal(
+    spawn.children[0].stdin.written.filter((chunk) =>
+      chunk.includes('"cmd":"snapshot"'),
+    ).length,
+    2,
+  );
+  await client.close();
+});
+
+test("warmup fails softly on snapshot errors and non-Windows platforms", async () => {
+  const spawn = createFakeSpawn((request) => ({
+    id: request.id,
+    ok: false,
+    error: "window_not_found",
+  }));
+  const client = mockClient(spawn);
+  assert.equal(await client.warmup("5"), false);
+  assert.equal(client.getCachedSnapshot("5"), null);
+  await client.close();
+
+  const linuxClient = new UiaClient({ platform: "linux" });
+  assert.equal(await linuxClient.warmup("5"), false);
+  assert.equal(await linuxClient.preload(), false);
+  assert.equal(linuxClient.getCachedSnapshot("5"), null);
+  await linuxClient.close();
+});
+
+test("matchElementCommand hits a unique enabled interactive control", () => {
+  const snapshot = {
+    ok: true,
+    elements: [
+      {
+        id: 1,
+        role: "edit",
+        name: "Message",
+        enabled: true,
+        patterns: ["value"],
+      },
+      {
+        id: 2,
+        role: "button",
+        name: "发送",
+        enabled: true,
+        patterns: ["invoke"],
+      },
+      {
+        id: 3,
+        role: "button",
+        name: "Send",
+        enabled: true,
+        patterns: ["invoke"],
+      },
+      { id: 4, role: "text", name: "发送", enabled: true, patterns: [] },
+      {
+        id: 5,
+        role: "button",
+        name: "刷新页面",
+        enabled: false,
+        patterns: ["invoke"],
+      },
+    ],
+  };
+  assert.deepEqual(matchElementCommand("点击发送", snapshot), {
+    action: "click_element",
+    element: 2,
+    name: "发送",
+    role: "button",
+  });
+  assert.deepEqual(matchElementCommand("点一下发送按钮", snapshot), {
+    action: "click_element",
+    element: 2,
+    name: "发送",
+    role: "button",
+  });
+  assert.deepEqual(
+    matchElementCommand("帮我点击保存", {
+      ok: true,
+      elements: [
+        {
+          id: 8,
+          role: "button",
+          name: "保存",
+          enabled: true,
+          patterns: ["invoke"],
+        },
+      ],
+    }),
+    {
+      action: "click_element",
+      element: 8,
+      name: "保存",
+      role: "button",
+    },
+  );
+  assert.deepEqual(matchElementCommand("click send", snapshot), {
+    action: "click_element",
+    element: 3,
+    name: "Send",
+    role: "button",
+  });
+  assert.deepEqual(matchElementCommand("Click Send!", snapshot), {
+    action: "click_element",
+    element: 3,
+    name: "Send",
+    role: "button",
+  });
+  assert.deepEqual(matchElementCommand("opensky click send", snapshot), {
+    action: "click_element",
+    element: 3,
+    name: "Send",
+    role: "button",
+  });
+  assert.deepEqual(
+    matchElementCommand("press submit", {
+      ok: true,
+      elements: [
+        {
+          id: 9,
+          role: "button",
+          name: "Submit",
+          enabled: true,
+          patterns: ["invoke"],
+        },
+      ],
+    }),
+    { action: "click_element", element: 9, name: "Submit", role: "button" },
+  );
+  assert.deepEqual(
+    matchElementCommand("click refresh", {
+      ok: true,
+      elements: [
+        {
+          id: 10,
+          role: "button",
+          name: "Refresh",
+          enabled: true,
+          patterns: ["invoke"],
+        },
+      ],
+    }),
+    { action: "click_element", element: 10, name: "Refresh", role: "button" },
+  );
+  assert.deepEqual(
+    matchElementCommand("点刷新", {
+      ok: true,
+      elements: [
+        {
+          id: 7,
+          role: "button",
+          name: "刷新页面",
+          enabled: true,
+          patterns: ["invoke"],
+        },
+        {
+          id: 8,
+          role: "button",
+          name: "保存",
+          enabled: true,
+          patterns: ["invoke"],
+        },
+      ],
+    }),
+    {
+      action: "click_element",
+      element: 7,
+      name: "刷新页面",
+      role: "button",
+    },
+  );
+  assert.equal(
+    matchElementCommand("点刷新", snapshot),
+    null,
+    "disabled controls must never be clicked",
+  );
+});
+
+test("matchElementCommand rejects ambiguous, compound and non-click utterances", () => {
+  const snapshot = {
+    ok: true,
+    elements: [
+      {
+        id: 2,
+        role: "button",
+        name: "发送",
+        enabled: true,
+        patterns: ["invoke"],
+      },
+      {
+        id: 3,
+        role: "button",
+        name: "Send",
+        enabled: true,
+        patterns: ["invoke"],
+      },
+    ],
+  };
+  assert.equal(
+    matchElementCommand("click send", {
+      ok: true,
+      elements: [
+        {
+          id: 1,
+          role: "button",
+          name: "Send",
+          enabled: true,
+          patterns: ["invoke"],
+        },
+        {
+          id: 2,
+          role: "button",
+          name: "send",
+          enabled: true,
+          patterns: ["invoke"],
+        },
+      ],
+    }),
+    null,
+    "ambiguous matches must never click",
+  );
+  assert.equal(matchElementCommand("点击不存在", snapshot), null);
+  assert.equal(matchElementCommand("点击发送然后点击保存", snapshot), null);
+  assert.equal(matchElementCommand("click send and save", snapshot), null);
+  assert.equal(matchElementCommand("click send then copy", snapshot), null);
+  assert.equal(
+    matchElementCommand("请帮我点击一下屏幕上面的发送按钮", snapshot),
+    null,
+    "long utterances belong to the LLM",
+  );
+  assert.equal(matchElementCommand("打开浏览器", snapshot), null);
+  assert.equal(matchElementCommand("click", snapshot), null);
+  assert.equal(matchElementCommand("点击它", snapshot), null);
+  assert.equal(matchElementCommand("", snapshot), null);
+  assert.equal(matchElementCommand("click send", null), null);
+  assert.equal(matchElementCommand("click send", { ok: false }), null);
+});
+
+test("default singleton exports expose warm-tree and L0 APIs", () => {
+  const uia = require("../app/win-uia");
+  for (const key of [
+    "preload",
+    "warmup",
+    "getCachedSnapshot",
+    "invalidateCache",
+    "matchElementCommand",
+  ]) {
+    assert.equal(typeof uia[key], "function", key);
+  }
+});
+
 test(
   "Windows: compiles helper with csc.exe and snapshots the foreground window",
-  { skip: process.platform !== "win32", timeout: 30000 },
+  { skip: process.platform !== "win32", timeout: 60000 },
   async () => {
     const client = new UiaClient({ timeoutMs: 20000 });
-    const snapshot = await client.snapshot({ maxNodes: 120, maxDepth: 6 });
+    const preloaded = await client.preload();
     try {
+      assert.equal(
+        preloaded,
+        true,
+        "preload should compile and boot the resident helper",
+      );
+      const snapshot = await client.snapshot({ maxNodes: 200, maxDepth: 14 });
       assert.equal(
         snapshot.unsupported,
         undefined,
@@ -354,6 +767,14 @@ test(
         assert.ok(element.norm.x >= 0 && element.norm.x <= 1000);
         assert.ok(element.norm.y >= 0 && element.norm.y <= 1000);
       }
+      const warmed = await client.warmup(snapshot.hwnd);
+      assert.equal(warmed, true, "warmup should cache a fresh snapshot");
+      const cached = client.getCachedSnapshot(snapshot.hwnd);
+      assert.ok(cached && cached.ok === true);
+      assert.equal(cached.hwnd, snapshot.hwnd);
+      assert.ok(Array.isArray(cached.elements));
+      client.invalidateCache(snapshot.hwnd);
+      assert.equal(client.getCachedSnapshot(snapshot.hwnd), null);
     } finally {
       await client.close();
     }

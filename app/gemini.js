@@ -429,9 +429,16 @@ class Gemini {
               { action: "label", text: turn.target, ...point },
             ]);
         }
-        const output = skip
-          ? "This action already ran. The duplicate was skipped. Stop and wait for a new request."
-          : await this.act(input);
+        let output;
+        if (skip) {
+          output =
+            "This action already ran. The duplicate was skipped. Stop and wait for a new request.";
+        } else {
+          // A long batch must not be killed by the 30s turn deadline
+          // mid-run. The deadline is refreshed once the action returns.
+          clearTimeout(this.timer);
+          output = await this.act(input);
+        }
         if (this.turn !== turn) return;
         results.push({
           id: calls[i].id,
