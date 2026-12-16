@@ -11,6 +11,41 @@ const { NetworkGuard, classifyFailure } = require("./network-guard");
 
 const jpeg = "data:image/jpeg;base64,";
 const frameInterval = 1000;
+const observeWait = 400;
+
+function frameHash(frame) {
+  let hash = 2166136261;
+  for (let i = 0; i < frame.length; i++) {
+    hash ^= frame.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(16) + ":" + frame.length;
+}
+
+function waitForObservation(observe) {
+  if (typeof observe !== "function") return Promise.resolve("");
+  let observed;
+  try {
+    observed = Promise.resolve(observe());
+  } catch {
+    return Promise.resolve("");
+  }
+  const value = observed
+    .then((context) => (typeof context === "string" ? context : ""))
+    .catch(() => "");
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (context) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(context);
+    };
+    const timer = setTimeout(() => finish(""), observeWait);
+    timer.unref?.();
+    value.then(finish);
+  });
+}
 
 // One capture at a time. Skip unchanged background frames.
 // A tool result must never be paired with a frame taken before the action.
@@ -20,6 +55,7 @@ class ScreenStream {
     this.send = send;
     this.error = error;
     this.lastSent = -Infinity;
+    this.lastHash = null;
     this.controller = new AbortController();
   }
   pause() {
@@ -31,6 +67,7 @@ class ScreenStream {
     this.pause();
     this.controller.abort();
     this.previous = null;
+    this.lastHash = null;
   }
   async update(inline = false, immediate = false) {
     const { signal } = this.controller;
@@ -57,9 +94,12 @@ class ScreenStream {
       if (!frame?.startsWith(jpeg))
         throw Error("Missing Gemini Live screen frame.");
       this.previous = frame;
+      this.lastHash = frameHash(frame);
       return frame.slice(jpeg.length);
     }
     if (signal.aborted || !frame || this.previous === frame) return;
+    let hash = frameHash(frame);
+    if (this.lastHash === hash) return;
     if (!immediate && !this.continuous) return;
     if (!immediate) {
       const wait = this.lastSent + frameInterval - performance.now();
@@ -72,12 +112,15 @@ class ScreenStream {
       }
     }
     if (signal.aborted || !frame || this.previous === frame) return;
+    hash = frameHash(frame);
+    if (this.lastHash === hash) return;
     if (!immediate && !this.continuous) return;
     if (!frame.startsWith(jpeg))
       throw Error("Gemini Live needs a JPEG screen frame.");
     this.send(frame.slice(jpeg.length));
     this.lastSent = performance.now();
     this.previous = frame;
+    this.lastHash = hash;
   }
 }
 
@@ -555,19 +598,16 @@ class Gemini {
     const turn = this.begin();
     await this.connect();
     if (this.turn !== turn) return;
-    let input = text;
-    if (typeof this.observe === "function") {
-      let context = "";
-      try {
-        context = await this.observe();
-      } catch {}
-      if (this.turn !== turn) return;
-      if (typeof context === "string" && context.trim())
-        input = `${text}\n\n[Current desktop context]\n${context.trim()}`;
-    }
+    const observation = waitForObservation(this.observe);
     if (this.streaming && this.screen) this.screen.continuous = true;
-    const data = await this.screen.update(this.direct, true);
+    const [data, context] = await Promise.all([
+      this.screen.update(this.direct, true),
+      observation,
+    ]);
     if (this.turn !== turn) return;
+    let input = text;
+    if (typeof context === "string" && context.trim())
+      input = `${text}\n\n[Current desktop context]\n${context.trim()}`;
     if (!this.screen.previous?.startsWith(jpeg))
       throw Error("Gemini Live needs a JPEG screen frame.");
     this.expect(turn, text);

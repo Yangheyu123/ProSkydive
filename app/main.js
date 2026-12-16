@@ -1281,7 +1281,7 @@ function connect() {
     model: modelSettings(config)[mode],
     resolveProxy: (url) => session.defaultSession.resolveProxy(url),
     ...(mode === "custom" ? { baseUrl: config.customBaseUrl } : {}),
-    ...(mode === "gemini" || mode === "routerlive"
+    ...(mode === "gemini" || mode === "routerlive" || mode === "api"
       ? {
           observe: () => buildObservation({ cachedOnly: true }),
         }
