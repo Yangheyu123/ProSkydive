@@ -1,5 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { checkSteps } = require("../app/safety");
@@ -86,4 +87,90 @@ test("stop command detection integrates with the text command stop contract", ()
   ]);
   assert.equal(blocked.allowed, false);
   assert.equal(blocked.code, "dangerous_command");
+});
+
+const mainSource = fs.readFileSync(mainPath, "utf8");
+
+test("takeover errors are tagged so callers can distinguish user control", () => {
+  assert.match(
+    mainSource,
+    /function takeoverError\(message\) \{\s*const error = Error\(message\);\s*error\.takeover = true;\s*return error;/,
+  );
+  assert.doesNotMatch(mainSource, /throw Error\("Cancelled"\)/);
+  assert.doesNotMatch(mainSource, /throw Error\("Paused · You took control"\)/);
+  assert.equal(
+    (mainSource.match(/throw takeoverError\("Cancelled"\)/g) || []).length,
+    3,
+  );
+  assert.match(
+    mainSource,
+    /throw takeoverError\("Paused · You took control"\)/,
+  );
+});
+
+test("cancel sends TTS stop before clearing realtime audio gates", () => {
+  assert.match(
+    mainSource,
+    /if \(realtimeAudioStarted \|\| realtimeAudioGating\)\s*ui\("tts", \{\s*phase: "stop",\s*turn: realtimeAudioTurn,?\s*\}\);/,
+  );
+  const cancelBody = mainSource.slice(
+    mainSource.indexOf("function cancel()"),
+    mainSource.indexOf("function stop("),
+  );
+  assert.ok(
+    cancelBody.indexOf('phase: "stop"') <
+      cancelBody.indexOf("clearRealtimeAudioGate()"),
+  );
+});
+
+test("UIA warm tree is preloaded, throttled on foreground change, and preferred for snapshots", () => {
+  assert.match(mainSource, /uia\.preload\?\.\(\)/);
+  assert.match(mainSource, /const UIA_WARMUP_THROTTLE_MS = 1200;/);
+  assert.match(mainSource, /let lastForegroundHwnd = null;/);
+  assert.match(
+    mainSource,
+    /if \(fg\?\.hwnd && fg\.hwnd !== lastForegroundHwnd\) \{\s*lastForegroundHwnd = fg\.hwnd;\s*scheduleUiaWarmup\(fg\);/,
+  );
+  assert.match(mainSource, /async function readUiaSnapshot\(fg\) \{/);
+  assert.match(
+    mainSource,
+    /const cached = await uia\.getCachedSnapshot\?\.\(fg\?\.hwnd\);/,
+  );
+  assert.match(mainSource, /if \(cached\) return cached;/);
+  assert.match(mainSource, /maxNodes: 200/);
+  assert.match(mainSource, /maxDepth: 14/);
+  assert.match(mainSource, /processName: fg\?\.process/);
+  assert.match(mainSource, /delay\(1200\)\.then\(\(\) => null\)/);
+  assert.match(mainSource, /uia\.invalidateCache\?\.\(foreground\?\.hwnd\)/);
+  assert.match(
+    mainSource,
+    /Promise\.resolve\(uia\.warmup\?\.\(hwnd, \{ processName \}\)\)/,
+  );
+});
+
+test("cached UIA element command provides a zero-model direct click path", () => {
+  assert.match(
+    mainSource,
+    /const snap = uia\.getCachedSnapshot\?\.\(fg\?\.hwnd\);/,
+  );
+  assert.match(
+    mainSource,
+    /directEl = uia\.matchElementCommand\?\.\(input, snap\) \|\| null;/,
+  );
+  assert.match(mainSource, /const result = await act\(\[directEl\], true\);/);
+  assert.match(mainSource, /`已点击：\$\{directEl\.name\}`/);
+});
+
+test("UIPI elevated-window precheck only blocks when self elevation is known lower", () => {
+  assert.match(
+    mainSource,
+    /validated\.some\(\(s\) => UIPI_INPUT_ACTIONS\.has\(s\.action\)\)/,
+  );
+  assert.match(mainSource, /if \(fg\?\.elevated\) \{/);
+  assert.match(mainSource, /const selfElevated = isSelfElevated\(\);/);
+  assert.match(mainSource, /if \(selfElevated === false\) \{/);
+  assert.match(
+    mainSource,
+    /if \(selfElevated == null\)\s*status\("当前窗口为管理员权限（UIPI），可能需手动操作"\);/,
+  );
 });

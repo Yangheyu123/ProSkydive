@@ -43,11 +43,18 @@ function watchMovement(mode) {
 }
 
 // Windows mouse_event acts at the cursor, even for a targeted click. A
-// tolerated offset must not send input to a neighbouring control.
+// tolerated offset must not send input to a neighbouring control, and a
+// 1-2px tolerated offset still misses tiny controls, so try one re-align.
 function alignWindowsPointer(target, current, screen, move) {
   const atTarget = (p) =>
     Math.abs(p.x - target.x) <= 2 && Math.abs(p.y - target.y) <= 2;
-  if (atTarget(current)) return;
+  if (atTarget(current)) {
+    if (current.x === target.x && current.y === target.y) return;
+    move(screen.dipToScreenPoint(target));
+    if (!atTarget(screen.getCursorScreenPoint()))
+      throw Error("Paused · The pointer moved off target");
+    return;
+  }
   move(screen.dipToScreenPoint(target));
   if (!atTarget(screen.getCursorScreenPoint()))
     throw Error("Paused · The pointer moved off target");

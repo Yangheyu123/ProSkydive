@@ -7,6 +7,7 @@ const {
   detectStuck,
   verifyStepDone,
 } = require("../app/decider");
+const { matchElementCommand } = require("../app/win-uia");
 
 test("isStopCommand recognizes precise stop phrases without catching long sentences", () => {
   for (const input of [
@@ -183,6 +184,78 @@ test("classifyIntent splits ignore, stop, instant, task and chat", () => {
   const edgeChat = classifyIntent("今天天气不错");
   assert.equal(edgeChat.intent, "chat");
   assert.ok(edgeChat.confidence < 0.85);
+});
+
+test("classifyIntent routes crisp UIA click commands through the L0 seam", () => {
+  const snapshot = {
+    ok: true,
+    elements: [
+      {
+        id: 2,
+        role: "button",
+        name: "发送",
+        enabled: true,
+        patterns: ["invoke"],
+      },
+      {
+        id: 3,
+        role: "button",
+        name: "Send",
+        enabled: true,
+        patterns: ["invoke"],
+      },
+    ],
+  };
+  const matchLocal = (text) => matchElementCommand(text, snapshot);
+
+  const zh = classifyIntent("点击发送", { matchLocal });
+  assert.equal(zh.intent, "instant");
+  assert.deepEqual(zh.step, {
+    action: "click_element",
+    element: 2,
+    name: "发送",
+    role: "button",
+  });
+
+  const en = classifyIntent("click send", { matchLocal });
+  assert.equal(en.intent, "instant");
+  assert.deepEqual(en.step, {
+    action: "click_element",
+    element: 3,
+    name: "Send",
+    role: "button",
+  });
+
+  const ambiguous = classifyIntent("点击发送", {
+    matchLocal: () =>
+      matchElementCommand("点击发送", {
+        ok: true,
+        elements: [
+          {
+            id: 1,
+            role: "button",
+            name: "发送",
+            enabled: true,
+            patterns: ["invoke"],
+          },
+          {
+            id: 2,
+            role: "button",
+            name: "发送",
+            enabled: true,
+            patterns: ["invoke"],
+          },
+        ],
+      }),
+  });
+  assert.equal(
+    ambiguous.intent,
+    "task",
+    "ambiguous hits must fall back to the LLM",
+  );
+
+  const noLocalMatch = classifyIntent("打开浏览器", { matchLocal });
+  assert.equal(noLocalMatch.intent, "task");
 });
 
 test("detectStuck trips on repeated unchanged actions but allows changed repeats", () => {

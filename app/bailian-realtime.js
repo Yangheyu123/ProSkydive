@@ -123,6 +123,28 @@ function extractReply(response) {
   return text.trim();
 }
 
+// A takeover or a user cancel must end the round at once instead of being
+// fed back to the model as a tool result for further planning.
+function isTakeoverError(error) {
+  return (
+    error?.takeover === true || /Paused ·|Cancelled/i.test(error?.message || "")
+  );
+}
+
+// Transient provider-side concurrency complaints. They mean a response is
+// already running or a cancel found nothing to cancel, so the connection
+// stays alive and only the pending flag is dropped.
+function isConcurrencyError(error = {}) {
+  const text = (error.code || "") + " " + (error.message || "");
+  return (
+    error.code === "response_cancel_not_active" ||
+    error.code === "conversation_already_has_active_response" ||
+    /cancel.*not active|no active response|conversation_already_has_active_response|active response in progress/i.test(
+      text,
+    )
+  );
+}
+
 class BailianRealtime {
   static rate = 16000;
 
@@ -186,9 +208,22 @@ class BailianRealtime {
 
   onOpen() {
     if (this.closed) return;
+    this.startHeartbeat();
     this.sendRaw({ type: "session.update", session: this.sessionConfig() });
     for (const message of this.queue) this.ws.send(message);
     this.queue = [];
+  }
+
+  // Idle realtime sockets are dropped by gateways after ~60s. A periodic
+  // ping keeps the connection alive across long desktop tasks.
+  startHeartbeat() {
+    clearInterval(this.ping);
+    this.ping = setInterval(() => {
+      try {
+        this.ws.ping?.();
+      } catch {}
+    }, 25000);
+    this.ping.unref?.();
   }
 
   turnDetectionConfig(type = this.vad) {
@@ -251,6 +286,8 @@ class BailianRealtime {
     this.abortTask();
     clearTimeout(this.timeout);
     clearTimeout(this.refresh);
+    clearInterval(this.ping);
+    this.ping = null;
     this.stopPreview();
     this.rejectWaiters(error);
     try {
@@ -290,6 +327,7 @@ class BailianRealtime {
   interrupt() {
     this.generation++;
     this.abortTask();
+    this.onAudioDone?.();
     this.stopPreview();
     this.resolveWaiters();
     if (this.pending) {
@@ -503,6 +541,12 @@ class BailianRealtime {
     } catch (error) {
       if (this.closed || g !== this.generation || controller.signal.aborted)
         return;
+      if (isTakeoverError(error)) {
+        // The user paused or cancelled: end this round without feeding the
+        // failure back to the model for more planning.
+        this.generation++;
+        return;
+      }
       output = "任务执行失败：" + (error?.message || "未知错误");
     } finally {
       if (this.taskController === controller) this.taskController = null;
@@ -587,11 +631,10 @@ class BailianRealtime {
       case "error": {
         const error = event.error || {};
         const message = error.message || "Bailian Realtime error.";
-        if (
-          error.code === "response_cancel_not_active" ||
-          /cancel.*not active|no active response/i.test(message)
-        )
+        if (isConcurrencyError(error)) {
+          this.pending = false;
           break;
+        }
         this.fail(message);
         break;
       }

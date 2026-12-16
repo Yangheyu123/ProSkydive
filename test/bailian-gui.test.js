@@ -395,6 +395,65 @@ test("BailianGuiExecutor stops when repeated actions make no visible change", as
   assert.equal(actions.length, 2);
 });
 
+test("BailianGuiExecutor aborts immediately when the user takes over the pointer", async () => {
+  const takeover = Object.assign(Error("Paused · You took control"), {
+    takeover: true,
+  });
+  let requests = 0;
+  let actions = 0;
+  const executor = new BailianGuiExecutor({
+    apiKey: "key",
+    request: async () => {
+      requests++;
+      return reply(toolCall({ action: "click", x: 1, y: 2 }, "call_t"));
+    },
+  });
+  await assert.rejects(
+    () =>
+      executor.run("x", {
+        frame,
+        act: async () => {
+          actions++;
+          throw takeover;
+        },
+      }),
+    (error) => error === takeover,
+  );
+  assert.equal(requests, 1);
+  assert.equal(actions, 1);
+});
+
+test("BailianGuiExecutor aborts immediately on paused or cancelled action errors", async () => {
+  for (const message of [
+    "Paused · You took control",
+    "Paused · The pointer moved off target",
+    "Cancelled",
+  ]) {
+    let requests = 0;
+    let actions = 0;
+    const executor = new BailianGuiExecutor({
+      apiKey: "key",
+      request: async () => {
+        requests++;
+        return reply(toolCall({ action: "click", x: 3, y: 4 }, "call_p"));
+      },
+    });
+    await assert.rejects(
+      () =>
+        executor.run("x", {
+          frame,
+          act: async () => {
+            actions++;
+            throw Error(message);
+          },
+        }),
+      (error) => error.message === message,
+    );
+    assert.equal(requests, 1, message);
+    assert.equal(actions, 1, message);
+  }
+});
+
 test("BailianGuiExecutor feeds recoverable action errors back for self-correction", async () => {
   const bodies = [];
   const actions = [];

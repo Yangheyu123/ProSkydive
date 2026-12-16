@@ -91,6 +91,14 @@ function abortError() {
   return error;
 }
 
+// A takeover or a user cancel must end the task at once. Retrying against
+// the user's own hand would fight them for control of the desktop.
+function isTakeoverError(error) {
+  return (
+    error?.takeover === true || /Paused ·|Cancelled/i.test(error?.message || "")
+  );
+}
+
 function guiEndpoint(baseUrl) {
   const raw =
     typeof baseUrl === "string" && baseUrl.trim()
@@ -696,6 +704,7 @@ class BailianGuiExecutor {
         result = await act(parsed.steps);
       } catch (error) {
         if (signal?.aborted) throw abortError();
+        if (isTakeoverError(error)) throw error;
         actionError = error;
         result = "FAILED: " + (error?.message || "action failed");
       }

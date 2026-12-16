@@ -172,8 +172,8 @@ internal static class Program
         long hwnd = ParseHwnd(GetString(req, "hwnd"));
         if (hwnd == 0) hwnd = GetForegroundWindow().ToInt64();
         if (hwnd == 0) return ErrorResult("no_window");
-        int maxNodes = Clamp(GetInt(req, "maxNodes", 120), 1, 500);
-        int maxDepth = Clamp(GetInt(req, "maxDepth", 6), 0, 12);
+        int maxNodes = Clamp(GetInt(req, "maxNodes", 200), 1, 500);
+        int maxDepth = Clamp(GetInt(req, "maxDepth", 14), 0, 32);
         int screenWidth = GetSystemMetrics(0);
         int screenHeight = GetSystemMetrics(1);
         if (screenWidth <= 0) screenWidth = 1920;
@@ -232,7 +232,7 @@ internal static class Program
         ref int nextId,
         ref int visited)
     {
-        if (el == null || depth > maxDepth || nextId > maxNodes || visited > 6000) return;
+        if (el == null || depth > maxDepth || nextId > maxNodes || visited > 12000) return;
         visited++;
         AutomationElement.AutomationElementInformation info;
         try
@@ -358,7 +358,7 @@ internal static class Program
             entry.Hwnd = hwnd;
             cache[id] = entry;
         }
-        if (depth < maxDepth && nextId <= maxNodes && visited <= 6000)
+        if (depth < maxDepth && nextId <= maxNodes && visited <= 12000)
         {
             AutomationElement child = null;
             try
@@ -369,7 +369,7 @@ internal static class Program
             {
                 child = null;
             }
-            while (child != null && nextId <= maxNodes && visited <= 6000)
+            while (child != null && nextId <= maxNodes && visited <= 12000)
             {
                 Traverse(child, depth + 1, maxDepth, maxNodes, screenWidth, screenHeight, hwnd, walker, elements, cache, ref nextId, ref visited);
                 AutomationElement next = null;

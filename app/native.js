@@ -120,6 +120,11 @@ function quartz() {
     },
   };
 }
+// Keys whose numpad twins need KEYEVENTF_EXTENDEDKEY. Without the flag a
+// NumLock-on keyboard reports arrows/Home/End etc. as numpad digits, which
+// breaks Shift selection, and key-up can target the wrong virtual key.
+const extendedKeys = new Set([33, 34, 35, 36, 37, 38, 39, 40, 45, 46]);
+
 function windows() {
   const lib = ffi.load("user32.dll");
   const move = lib.func("int SetCursorPos(int, int)");
@@ -130,11 +135,26 @@ function windows() {
   const active = lib.func("void *GetForegroundWindow()");
   const focus = lib.func("int SetForegroundWindow(void *)");
   const held = lib.func("int16_t GetAsyncKeyState(int)");
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
   function key(code, down, unicode = false) {
     const b = Buffer.alloc(40);
     b.writeUInt32LE(1);
     b.writeUInt16LE(code, unicode ? 10 : 8);
-    b.writeUInt32LE((unicode ? 4 : 0) | (down ? 0 : 2), 12);
+    b.writeUInt32LE(
+      (unicode ? 4 : 0) |
+        (down ? 0 : 2) |
+        (!unicode && extendedKeys.has(code) ? 1 : 0),
+      12,
+    );
+    if (!send(1, b, 40)) throw Error("Windows blocked input to this window.");
+  }
+  // Injected mouse events go through SendInput with a real hold time. The
+  // legacy zero-dwell mouse_event path is swallowed by modern Electron and
+  // custom-drawn clients, so presses land with a real down-up interval.
+  function mouseInput(flags) {
+    const b = Buffer.alloc(40);
+    b.writeUInt32LE(0);
+    b.writeUInt32LE(flags, 20);
     if (!send(1, b, 40)) throw Error("Windows blocked input to this window.");
   }
   return {
@@ -144,11 +164,14 @@ function windows() {
     move: (p) => {
       if (!move(p.x, p.y)) throw Error("Windows could not move the pointer.");
     },
-    click(p, button, count) {
-      const flag = button === "right" ? 8 : 2;
+    async click(p, button, count) {
+      const down = button === "right" ? 8 : 2;
+      const up = down * 2;
       for (let i = 0; i < count; i++) {
-        mouse(flag, 0, 0, 0, 0);
-        mouse(flag * 2, 0, 0, 0, 0);
+        if (i) await sleep(40);
+        mouseInput(down);
+        await sleep(18);
+        mouseInput(up);
       }
     },
     scroll: (dy) => mouse(2048, 0, 0, -dy >>> 0, 0),

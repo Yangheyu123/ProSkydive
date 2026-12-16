@@ -50,6 +50,9 @@ class MockSocket extends EventEmitter {
       );
     }
   }
+  ping() {
+    this.pings = (this.pings || 0) + 1;
+  }
   close() {
     if (this.closed) return;
     this.closed = true;
@@ -709,4 +712,211 @@ test("BailianRealtime redacts keys from server errors and ignores benign cancel 
     (error) =>
       !error.message.includes(secret) && /\[redacted\]/.test(error.message),
   );
+});
+
+test("BailianRealtime pings the socket every 25s and stops the heartbeat on close", async (t) => {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const { client, ws } = setup();
+  ws.open();
+  ws.server({ type: "session.updated", session: {} });
+  await client.voiceReady();
+  t.mock.timers.tick(25000);
+  assert.equal(ws.pings, 1);
+  ws.ping = undefined;
+  t.mock.timers.tick(25000);
+  assert.equal(ws.pings, 1);
+  assert.equal(client.closed, false);
+  client.close();
+  t.mock.timers.tick(300000);
+  assert.equal(ws.pings, 1);
+});
+
+test("BailianRealtime clears audio playback state when interrupted", async () => {
+  let audioDone = 0;
+  const { client, ws } = setup({ onAudioDone: () => audioDone++ });
+  ws.open();
+  ws.server({ type: "session.updated", session: {} });
+  await client.voiceReady();
+  client.interrupt();
+  assert.equal(audioDone, 1);
+  client.close();
+});
+
+test("BailianRealtime survives non-fatal concurrency errors without killing the session", async () => {
+  const errors = [];
+  const { client, ws } = setup({ error: (message) => errors.push(message) });
+  ws.open();
+  ws.server({ type: "session.updated", session: {} });
+  await client.voiceReady();
+  for (const error of [
+    {
+      code: "conversation_already_has_active_response",
+      message: "conversation already has an active response",
+    },
+    { message: "Another active response in progress" },
+    {
+      code: "response_cancel_not_active",
+      message: "cancel requested but no active response",
+    },
+  ]) {
+    client.pending = true;
+    ws.server({ type: "error", error });
+    assert.equal(client.closed, false, error.code || error.message);
+    assert.equal(client.pending, false, error.code || error.message);
+  }
+  assert.deepEqual(errors, []);
+  ws.server({ type: "error", error: { code: "FATAL", message: "boom" } });
+  assert.equal(client.closed, true);
+  assert.deepEqual(errors, ["boom"]);
+  client.close();
+});
+
+test("BailianRealtime ends the round when run_desktop_task reports a takeover", async () => {
+  const goals = [];
+  const errors = [];
+  const { client, ws } = setup({
+    runTask: async (goal) => {
+      goals.push(goal);
+      throw Object.assign(Error("Paused · You took control"), {
+        takeover: true,
+      });
+    },
+    error: (message) => errors.push(message),
+    status: () => {},
+  });
+  ws.open();
+  ws.server({ type: "session.updated", session: {} });
+  await client.voiceReady();
+  await client.ask("帮我打开记事本");
+  const before = ws.sent.length;
+  ws.server({ type: "response.created", response: { id: "resp_tk_1" } });
+  ws.server({
+    type: "response.function_call_arguments.done",
+    response_id: "resp_tk_1",
+    call_id: "call_tk_1",
+    name: "run_desktop_task",
+    arguments: JSON.stringify({ goal: "打开记事本" }),
+  });
+  ws.server({
+    type: "response.done",
+    response: {
+      id: "resp_tk_1",
+      status: "completed",
+      output: [
+        {
+          type: "function_call",
+          status: "completed",
+          call_id: "call_tk_1",
+          name: "run_desktop_task",
+          arguments: JSON.stringify({ goal: "打开记事本" }),
+        },
+      ],
+    },
+  });
+  await tick();
+  await tick();
+  assert.deepEqual(goals, ["打开记事本"]);
+  assert.deepEqual(errors, []);
+  assert.equal(client.closed, false);
+  assert.equal(ws.sent.length, before);
+  assert.equal(
+    ws
+      .types("conversation.item.create")
+      .filter((message) => message.item.type === "function_call_output").length,
+    0,
+  );
+  client.close();
+});
+
+test("BailianRealtime ends the round when run_desktop_task reports a cancel", async () => {
+  const goals = [];
+  const { client, ws } = setup({
+    runTask: async (goal) => {
+      goals.push(goal);
+      throw Error("Cancelled");
+    },
+    status: () => {},
+  });
+  ws.open();
+  ws.server({ type: "session.updated", session: {} });
+  await client.voiceReady();
+  await client.ask("删除这个文件");
+  const before = ws.sent.length;
+  ws.server({ type: "response.created", response: { id: "resp_tk_2" } });
+  ws.server({
+    type: "response.function_call_arguments.done",
+    response_id: "resp_tk_2",
+    call_id: "call_tk_2",
+    name: "run_desktop_task",
+    arguments: JSON.stringify({ goal: "删除这个文件" }),
+  });
+  ws.server({
+    type: "response.done",
+    response: {
+      id: "resp_tk_2",
+      status: "completed",
+      output: [
+        {
+          type: "function_call",
+          status: "completed",
+          call_id: "call_tk_2",
+          name: "run_desktop_task",
+          arguments: JSON.stringify({ goal: "删除这个文件" }),
+        },
+      ],
+    },
+  });
+  await tick();
+  await tick();
+  assert.deepEqual(goals, ["删除这个文件"]);
+  assert.equal(client.closed, false);
+  assert.equal(ws.sent.length, before);
+  client.close();
+});
+
+test("BailianRealtime still feeds recoverable runTask failures back to the model", async () => {
+  const goals = [];
+  const { client, ws } = setup({
+    runTask: async (goal) => {
+      goals.push(goal);
+      throw Error("temporary failure");
+    },
+    status: () => {},
+  });
+  ws.open();
+  ws.server({ type: "session.updated", session: {} });
+  await client.voiceReady();
+  await client.ask("帮我打开记事本");
+  ws.server({ type: "response.created", response: { id: "resp_fail_1" } });
+  ws.server({
+    type: "response.function_call_arguments.done",
+    response_id: "resp_fail_1",
+    call_id: "call_fail_1",
+    name: "run_desktop_task",
+    arguments: JSON.stringify({ goal: "打开记事本" }),
+  });
+  ws.server({
+    type: "response.done",
+    response: {
+      id: "resp_fail_1",
+      status: "completed",
+      output: [
+        {
+          type: "function_call",
+          status: "completed",
+          call_id: "call_fail_1",
+          name: "run_desktop_task",
+          arguments: JSON.stringify({ goal: "打开记事本" }),
+        },
+      ],
+    },
+  });
+  await tick();
+  await tick();
+  const output = ws
+    .types("conversation.item.create")
+    .find((message) => message.item.type === "function_call_output");
+  assert.equal(output.item.call_id, "call_fail_1");
+  assert.equal(output.item.output, "任务执行失败：temporary failure");
+  client.close();
 });

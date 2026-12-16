@@ -111,3 +111,27 @@ test("Windows realigns tolerated drift in physical coordinates and fails closed 
     /off target/,
   );
 });
+
+test("Windows retries one realign for a tolerated 1-2px offset before a click", () => {
+  const target = point(-500, 300);
+  const screen = {
+    dipToScreenPoint: ({ x, y }) => point(x * 2, y * 2),
+    getCursorScreenPoint: () => ({ ...target }),
+  };
+  const moves = [];
+  const move = (p) => moves.push(p);
+  alignWindowsPointer(target, { ...target }, screen, move);
+  assert.deepEqual(moves, []);
+  alignWindowsPointer(target, point(-501, 300), screen, move);
+  assert.deepEqual(moves, [point(-1000, 600)]);
+  moves.length = 0;
+  alignWindowsPointer(target, point(-498, 302), screen, move);
+  assert.deepEqual(moves, [point(-1000, 600)]);
+  moves.length = 0;
+  screen.getCursorScreenPoint = () => point(-900, 600);
+  assert.throws(
+    () => alignWindowsPointer(target, point(-501, 300), screen, move),
+    /off target/,
+  );
+  assert.deepEqual(moves, [point(-1000, 600)]);
+});

@@ -152,6 +152,113 @@ function clearRealtimeAudioGate() {
   realtimeAudioGating = false;
   realtimeAudioStarted = false;
 }
+function takeoverError(message) {
+  const error = Error(message);
+  error.takeover = true;
+  return error;
+}
+let uiaWarmupTimer = null;
+let pendingUiaWarmup = null;
+let lastUiaWarmupAt = 0;
+const UIA_WARMUP_THROTTLE_MS = 1200;
+function warmupUia(hwnd, processName) {
+  if (!hwnd || typeof uia.warmup !== "function") return;
+  try {
+    Promise.resolve(uia.warmup?.(hwnd, { processName })).catch(() => {});
+  } catch {}
+}
+function scheduleUiaWarmup(fg) {
+  if (!fg?.hwnd || typeof uia.warmup !== "function") return;
+  pendingUiaWarmup = { hwnd: fg.hwnd, processName: fg.process };
+  const now = Date.now();
+  const wait = lastUiaWarmupAt + UIA_WARMUP_THROTTLE_MS - now;
+  if (wait <= 0) {
+    clearTimeout(uiaWarmupTimer);
+    uiaWarmupTimer = null;
+    const target = pendingUiaWarmup;
+    pendingUiaWarmup = null;
+    lastUiaWarmupAt = now;
+    warmupUia(target.hwnd, target.processName);
+    return;
+  }
+  if (uiaWarmupTimer) return;
+  uiaWarmupTimer = setTimeout(() => {
+    uiaWarmupTimer = null;
+    const target = pendingUiaWarmup;
+    pendingUiaWarmup = null;
+    if (!target || !bar || bar.isDestroyed()) return;
+    lastUiaWarmupAt = Date.now();
+    warmupUia(target.hwnd, target.processName);
+  }, wait);
+  if (uiaWarmupTimer.unref) uiaWarmupTimer.unref();
+}
+async function readUiaSnapshot(fg) {
+  const cached = await uia.getCachedSnapshot?.(fg?.hwnd);
+  if (cached) return cached;
+  return Promise.race([
+    uia.snapshot({
+      hwnd: fg?.hwnd,
+      maxNodes: 200,
+      maxDepth: 14,
+      processName: fg?.process,
+    }),
+    delay(1200).then(() => null),
+  ]);
+}
+const UIPI_INPUT_ACTIONS = new Set([
+  "move",
+  "click",
+  "right_click",
+  "double_click",
+  "scroll",
+  "press",
+  "type",
+  "click_element",
+  "set_text",
+]);
+let selfElevation;
+function isSelfElevated() {
+  if (selfElevation !== undefined) return selfElevation;
+  selfElevation = null;
+  if (process.platform !== "win32") return selfElevation;
+  try {
+    const ffi = require("koffi");
+    const kernel32 = ffi.load("kernel32.dll");
+    const advapi32 = ffi.load("advapi32.dll");
+    const OpenProcess = kernel32.func(
+      "uintptr_t OpenProcess(uint32_t access, int inherit, uint32_t pid)",
+    );
+    const OpenProcessToken = advapi32.func(
+      "int OpenProcessToken(uintptr_t process, uint32_t access, void *token)",
+    );
+    const GetTokenInformation = advapi32.func(
+      "int GetTokenInformation(uintptr_t token, int infoClass, void *info, uint32_t length, void *returnLength)",
+    );
+    const CloseHandle = kernel32.func("int CloseHandle(uintptr_t handle)");
+    const handle = OpenProcess(0x1000, 0, process.pid);
+    if (!handle) return selfElevation;
+    try {
+      const tokenBuffer = Buffer.alloc(8);
+      if (!OpenProcessToken(handle, 0x0008, tokenBuffer)) return selfElevation;
+      const token = tokenBuffer.readBigUInt64LE(0);
+      if (!token) return selfElevation;
+      try {
+        const infoBuffer = Buffer.alloc(4);
+        const returnBuffer = Buffer.alloc(4);
+        if (!GetTokenInformation(token, 20, infoBuffer, 4, returnBuffer))
+          return selfElevation;
+        selfElevation = infoBuffer.readUInt32LE(0) !== 0;
+        return selfElevation;
+      } finally {
+        CloseHandle(token);
+      }
+    } finally {
+      CloseHandle(handle);
+    }
+  } catch {
+    return selfElevation;
+  }
+}
 function finishRealtimeAudioTurn(turn) {
   if (!realtimeAudioTurn || turn !== realtimeAudioTurn) return;
   clearTimeout(realtimeAudioGuardTimer);
@@ -330,6 +437,8 @@ function watchEscape() {
 }
 function cancel() {
   tts.stop();
+  if (realtimeAudioStarted || realtimeAudioGating)
+    ui("tts", { phase: "stop", turn: realtimeAudioTurn });
   clearRealtimeAudioGate();
   disarm();
   epoch++;
@@ -543,7 +652,7 @@ async function act(steps, localOnly = false) {
   // the takeover check rejects every immediate action as "You took control".
   await release();
   if (process.platform === "win32") await delay(35);
-  if (token !== epoch) throw Error("Cancelled");
+  if (token !== epoch) throw takeoverError("Cancelled");
   if (!localOnly) shortcuts.reset();
   const validated = validate(steps);
   const gate = checkSteps(validated);
@@ -557,6 +666,28 @@ async function act(steps, localOnly = false) {
         process.platform === "win32" ? winWindow.foregroundWindow() : null,
     });
   }
+  if (
+    process.platform === "win32" &&
+    validated.some((s) => UIPI_INPUT_ACTIONS.has(s.action))
+  ) {
+    const fg = winWindow.foregroundWindow();
+    if (fg?.elevated) {
+      const selfElevated = isSelfElevated();
+      if (selfElevated === false) {
+        status("当前窗口为管理员权限（UIPI），需手动操作");
+        return formatActionResult({
+          ok: false,
+          steps: validated,
+          error:
+            "elevated_window_uipi: 当前窗口为管理员权限（UIPI），需手动操作",
+          foreground: fg,
+          windows: winWindow.listWindows(),
+        });
+      }
+      if (selfElevated == null)
+        status("当前窗口为管理员权限（UIPI），可能需手动操作");
+    }
+  }
   const bounds = driver.hypr ? await driver.monitor() : primary().bounds;
   const mode = pointerMode(config.pointerMode);
   let last = await cursor(),
@@ -564,13 +695,13 @@ async function act(steps, localOnly = false) {
     listedWindows;
   const check = async () => {
     const current = await cursor();
-    if (token !== epoch) throw Error("Cancelled");
+    if (token !== epoch) throw takeoverError("Cancelled");
     if (
       movedDuringAction(mode, last, current) ||
       bar.isFocused() ||
       driver.typing()
     )
-      throw Error("Paused · You took control");
+      throw takeoverError("Paused · You took control");
     return current;
   };
   const clickNorm = async (norm) => {
@@ -615,7 +746,7 @@ async function act(steps, localOnly = false) {
   };
   for (const s of validated) {
     const a = s.action;
-    if (token !== epoch) throw Error("Cancelled");
+    if (token !== epoch) throw takeoverError("Cancelled");
     const pointerInput = [
       "click",
       "right_click",
@@ -841,24 +972,22 @@ async function act(steps, localOnly = false) {
     }
     if (!localOnly) await delay(config.slow ? 250 : 55);
   }
-  if (localOnly || process.platform !== "win32") return result || "";
+  if (process.platform !== "win32") return result || "";
   const foreground = winWindow.foregroundWindow();
   if (foreground?.elevated) status("当前窗口为管理员权限（UIPI），需手动操作");
+  uia.invalidateCache?.(foreground?.hwnd);
+  if (localOnly) {
+    warmupUia(foreground?.hwnd, foreground?.process);
+    return result || "";
+  }
   let elementsText = "";
-  let snapTimer;
   try {
-    const snap = await Promise.race([
-      uia.snapshot({ hwnd: foreground?.hwnd, maxNodes: 80, maxDepth: 5 }),
-      new Promise((resolve) => {
-        snapTimer = setTimeout(() => resolve(null), 600);
-      }),
-    ]);
+    const snap = await readUiaSnapshot(foreground);
     if (snap) elementsText = uia.formatElements(snap, 1400);
   } catch {
     elementsText = "";
-  } finally {
-    clearTimeout(snapTimer);
   }
+  warmupUia(foreground?.hwnd, foreground?.process);
   return formatActionResult({
     ok: true,
     steps: validated,
@@ -965,10 +1094,7 @@ function connect() {
                 const fg = winWindow.foregroundWindow();
                 let elementsText = "";
                 try {
-                  const snap = await Promise.race([
-                    uia.snapshot({ hwnd: fg?.hwnd, maxNodes: 80, maxDepth: 5 }),
-                    delay(600).then(() => null),
-                  ]);
+                  const snap = await readUiaSnapshot(fg);
                   if (snap && snap.ok)
                     elementsText = uia.formatElements(snap, 1400);
                 } catch {}
@@ -1202,7 +1328,13 @@ ipcMain.on("command", async (_, input) => {
   }
   tts.stop();
   const step = shortcuts.match(input, config.language);
-  if (!step && !configured()) {
+  let directEl = null;
+  if (!step && process.platform === "win32") {
+    const fg = winWindow.foregroundWindow();
+    const snap = uia.getCachedSnapshot?.(fg?.hwnd);
+    directEl = uia.matchElementCommand?.(input, snap) || null;
+  }
+  if (!step && !directEl && !configured()) {
     ui("setup", input);
     return;
   }
@@ -1225,6 +1357,15 @@ ipcMain.on("command", async (_, input) => {
       if (token === epoch) {
         shortcuts.completed(step);
         finish(result || "Done");
+      }
+    } else if (directEl) {
+      const result = await act([directEl], true);
+      if (token === epoch) {
+        finish(
+          typeof result === "string" && result.startsWith("FAILED:")
+            ? result
+            : `已点击：${directEl.name}`,
+        );
       }
     } else {
       const client = connect();
@@ -1300,9 +1441,16 @@ else
     position(94);
     let activeTimer = null;
     if (process.platform === "win32") {
+      let lastForegroundHwnd = null;
       activeTimer = setInterval(() => {
         if (!bar || bar.isDestroyed()) return;
-        if (!bar.isFocused()) previous = driver.active();
+        if (bar.isFocused()) return;
+        previous = driver.active();
+        const fg = winWindow.foregroundWindow();
+        if (fg?.hwnd && fg.hwnd !== lastForegroundHwnd) {
+          lastForegroundHwnd = fg.hwnd;
+          scheduleUiaWarmup(fg);
+        }
       }, 200);
       activeTimer.unref();
     }
@@ -1348,6 +1496,9 @@ else
     bar.on("closed", () => {
       clearInterval(activeTimer);
       activeTimer = null;
+      clearTimeout(uiaWarmupTimer);
+      uiaWarmupTimer = null;
+      pendingUiaWarmup = null;
       disarm();
       clearTimeout(clearMarks);
       tts.close();
@@ -1356,6 +1507,11 @@ else
       auth?.close();
       app.quit();
     });
+    if (process.platform === "win32") {
+      try {
+        Promise.resolve(uia.preload?.()).catch(() => {});
+      } catch {}
+    }
   });
 app.on("before-quit", () => {
   uia.close();

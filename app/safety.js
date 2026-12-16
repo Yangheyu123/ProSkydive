@@ -35,12 +35,18 @@ const dangerousCommands = [
   },
   {
     label: "Remove-Item -Recurse -Force",
-    pattern: /\bremove-item\b(?=[^&|;\n]*-recurse\b)(?=[^&|;\n]*-force\b)/i,
+    pattern:
+      /\bremove-item\b(?=[^&|;\n]*\s-(?:recurse|rec|recur|r)\b)(?=[^&|;\n]*\s-(?:force|forc|fo|f)\b)/i,
   },
   {
     label: "curl | sh",
     pattern:
       /\b(?:curl|wget|iwr|invoke-webrequest)\b[^|;\n]*\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b/i,
+  },
+  {
+    label: "curl | powershell",
+    pattern:
+      /\b(?:curl|wget|iwr|invoke-webrequest)\b[^|;\n]*\|\s*(?:sudo\s+)?(?:powershell|pwsh)(?:\.exe)?\b/i,
   },
   {
     label: "iex",
@@ -49,6 +55,22 @@ const dangerousCommands = [
   {
     label: "rd /s /q",
     pattern: /\brd\s+(?=[^&|;\n]*\/s\b)(?=[^&|;\n]*\/q\b)/i,
+  },
+  {
+    label: "rmdir /s /q",
+    pattern: /\brmdir(?:\.exe)?\s+(?=[^&|;\n]*\/s\b)(?=[^&|;\n]*\/q\b)/i,
+  },
+  {
+    label: "erase /f /s",
+    pattern: /\berase(?:\.exe)?\s+(?=[^&|;\n]*\/f\b)(?=[^&|;\n]*\/s\b)/i,
+  },
+  {
+    label: "reg delete",
+    pattern: /\breg(?:\.exe)?\s+delete\b/i,
+  },
+  {
+    label: "vssadmin delete shadows",
+    pattern: /\bvssadmin(?:\.exe)?\s+delete\s+shadows\b/i,
   },
 ];
 
@@ -86,10 +108,10 @@ function checkStep(step, context = {}) {
           "). Use close_window with explicit target app name instead.",
       };
     }
-    if (
-      key === "shift+delete" ||
-      (key === "primary+backspace" && !allowsDelete(ctx))
-    ) {
+    const parts = key.split("+");
+    const shiftDelete =
+      parts.includes("shift") && parts[parts.length - 1] === "delete";
+    if (shiftDelete || (key === "primary+backspace" && !allowsDelete(ctx))) {
       return {
         allowed: false,
         code: "delete_shortcut_blocked",
