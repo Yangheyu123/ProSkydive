@@ -35,6 +35,12 @@ const winApps = require("./win-apps");
 const browserCdp = require("./browser-cdp");
 const { checkSteps } = require("./safety");
 const { formatActionResult } = require("./action-result");
+const {
+  compressElements,
+  windowKey,
+  windowTitle,
+  observationCache,
+} = require("./observation-cache");
 const { isStopCommand } = require("./decider");
 const Live = require("./realtime");
 const BailianRealtime = require("./bailian-realtime");
@@ -237,12 +243,32 @@ async function readUiaSnapshot(fg) {
     delay(1200).then(() => null),
   ]);
 }
+const OBSERVATION_MAX_CHARS = 1400;
+const OBSERVATION_COMPRESSED_MAX_CHARS = 900;
+const OBSERVATION_LONG_LINES = 24;
+const OBSERVATION_LONG_CHARS = 700;
+function observationLimit(raw) {
+  if (
+    raw.length > OBSERVATION_LONG_CHARS ||
+    raw.split("\n").length > OBSERVATION_LONG_LINES
+  )
+    return OBSERVATION_COMPRESSED_MAX_CHARS;
+  return OBSERVATION_MAX_CHARS;
+}
 async function buildObservation({ cachedOnly = false } = {}) {
   if (process.platform !== "win32") return "";
   const fg = winWindow.foregroundWindow();
+  const key = windowKey(fg);
+  const title = windowTitle(fg);
+  const cached = cachedOnly ? observationCache.getEntry(key, title) : null;
+  if (cached) return cached.text;
   let elementsText = "";
+  let source = "uia";
   if (!cachedOnly) {
-    elementsText = await readBrowserDomText(fg);
+    elementsText = compressElements(await readBrowserDomText(fg), {
+      maxChars: OBSERVATION_MAX_CHARS,
+    });
+    if (elementsText) source = "dom";
   }
   if (!elementsText) {
     try {
@@ -256,18 +282,24 @@ async function buildObservation({ cachedOnly = false } = {}) {
         );
         elementsText = uia.formatElements(
           uipiBlocked ? snap : { ...snap, elevated: false },
-          1400,
+          OBSERVATION_MAX_CHARS,
         );
       }
     } catch {}
   }
-  return formatActionResult({
+  const compressed = compressElements(elementsText, {
+    maxChars: observationLimit(elementsText),
+  });
+  const observation = formatActionResult({
     ok: true,
     steps: [],
     note: "Initial observation",
     foreground: fg,
-    elementsText,
+    elementsText: compressed,
   });
+  if (compressed) observationCache.set(key, observation, { title, source });
+  else observationCache.invalidate(key);
+  return observation;
 }
 const UIPI_INPUT_ACTIONS = new Set([
   "move",
@@ -1139,7 +1171,9 @@ async function act(steps, localOnly = false) {
     warmupUia(foreground?.hwnd, foreground?.process);
     return result || "";
   }
-  let elementsText = await readBrowserDomText(foreground);
+  let elementsText = compressElements(await readBrowserDomText(foreground), {
+    maxChars: OBSERVATION_MAX_CHARS,
+  });
   if (!elementsText) {
     try {
       const snap = await readUiaSnapshot(foreground);
@@ -1148,13 +1182,17 @@ async function act(steps, localOnly = false) {
           lastDomHwnd = null;
         elementsText = uia.formatElements(
           uipiBlocked ? snap : { ...snap, elevated: false },
-          1400,
+          OBSERVATION_MAX_CHARS,
         );
       }
     } catch {
       elementsText = "";
     }
   }
+  elementsText = compressElements(elementsText, {
+    maxChars: observationLimit(elementsText),
+  });
+  observationCache.invalidate(windowKey(foreground));
   warmupUia(foreground?.hwnd, foreground?.process);
   return formatActionResult({
     ok: true,
