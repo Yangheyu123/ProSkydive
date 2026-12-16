@@ -210,6 +210,7 @@ test("semantic window and element actions are exposed in tool schemas", () => {
     "close_window",
     "click_element",
     "set_text",
+    "navigate",
   ];
   const flatActions = flatTool.parameters.properties.action.enum;
   const batchActions =
@@ -245,7 +246,16 @@ test("validate accepts new semantic actions and enforces required targets and el
     { action: "close_window", text: "Notepad" },
     { action: "click_element", element: 12 },
     { action: "set_text", element: 7, text: "hello" },
+    { action: "navigate", text: "https://example.com" },
   ]);
+  for (const step of [
+    { action: "navigate" },
+    { action: "navigate", text: "" },
+    { action: "navigate", text: "javascript:alert(1)" },
+    { action: "navigate", text: "file:///C:/secret.txt" },
+  ]) {
+    assert.throws(() => validate([step]), /Invalid URL/, JSON.stringify(step));
+  }
   for (const step of [
     { action: "focus_window" },
     { action: "focus_window", text: "" },
@@ -308,6 +318,16 @@ test("normalizeSteps resolves element ids and upgrades click/type actions", () =
   assert.deepEqual(
     normalizeSteps({ action: "maximize_window", text: "  Chrome " }),
     [{ action: "maximize_window", text: "Chrome" }],
+  );
+  assert.deepEqual(normalizeSteps({ action: "open", text: "微信" }), [
+    { action: "open", text: "wechat" },
+  ]);
+  assert.deepEqual(normalizeSteps({ action: "open", text: "Notion" }), [
+    { action: "open", text: "Notion" },
+  ]);
+  assert.deepEqual(
+    normalizeSteps({ action: "navigate", text: "  https://example.com  " }),
+    [{ action: "navigate", text: "https://example.com" }],
   );
   validate(
     normalizeSteps([

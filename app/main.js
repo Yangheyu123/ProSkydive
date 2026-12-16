@@ -31,6 +31,8 @@ const {
 const { LocalCommands, folders, programs, validate } = require("./commands");
 const winWindow = require("./win-window");
 const uia = require("./win-uia");
+const winApps = require("./win-apps");
+const browserCdp = require("./browser-cdp");
 const { checkSteps } = require("./safety");
 const { formatActionResult } = require("./action-result");
 const { isStopCommand } = require("./decider");
@@ -139,7 +141,7 @@ let config = {},
   configPath,
   shortcut;
 const ui = (name, data) =>
-  !bar.isDestroyed() && bar.webContents.send("ui", name, data);
+  bar && !bar.isDestroyed() && bar.webContents.send("ui", name, data);
 const status = (text) => ui("status", text);
 const primary = () => screen.getPrimaryDisplay();
 let realtimeAudioGating = false,
@@ -192,6 +194,35 @@ function scheduleUiaWarmup(fg) {
   }, wait);
   if (uiaWarmupTimer.unref) uiaWarmupTimer.unref();
 }
+function isBrowserProcess(processName) {
+  const lower = String(processName || "").toLowerCase();
+  return (
+    lower === "chrome.exe" ||
+    lower === "msedge.exe" ||
+    lower === "brave.exe" ||
+    lower === "chromium.exe"
+  );
+}
+let lastDomHwnd = null;
+async function readBrowserDomText(fg) {
+  if (!fg || !isBrowserProcess(fg.process)) return "";
+  try {
+    const snap = await Promise.race([
+      browserCdp.snapshotDom(80),
+      delay(450).then(() => null),
+    ]);
+    if (
+      snap &&
+      snap.ok &&
+      Array.isArray(snap.elements) &&
+      snap.elements.length
+    ) {
+      lastDomHwnd = fg.hwnd || null;
+      return browserCdp.formatDomElements(snap, 1400);
+    }
+  } catch {}
+  return "";
+}
 async function readUiaSnapshot(fg) {
   const cached = await uia.getCachedSnapshot?.(fg?.hwnd);
   if (cached) return cached;
@@ -204,6 +235,38 @@ async function readUiaSnapshot(fg) {
     }),
     delay(1200).then(() => null),
   ]);
+}
+async function buildObservation({ cachedOnly = false } = {}) {
+  if (process.platform !== "win32") return "";
+  const fg = winWindow.foregroundWindow();
+  let elementsText = "";
+  if (!cachedOnly) {
+    elementsText = await readBrowserDomText(fg);
+  }
+  if (!elementsText) {
+    try {
+      const snap = cachedOnly
+        ? await uia.getCachedSnapshot?.(fg?.hwnd)
+        : await readUiaSnapshot(fg);
+      if (snap && snap.ok) {
+        if (fg?.hwnd && lastDomHwnd === fg.hwnd) lastDomHwnd = null;
+        const uipiBlocked = Boolean(
+          snap.elevated && isSelfElevated() === false,
+        );
+        elementsText = uia.formatElements(
+          uipiBlocked ? snap : { ...snap, elevated: false },
+          1400,
+        );
+      }
+    } catch {}
+  }
+  return formatActionResult({
+    ok: true,
+    steps: [],
+    note: "Initial observation",
+    foreground: fg,
+    elementsText,
+  });
 }
 const UIPI_INPUT_ACTIONS = new Set([
   "move",
@@ -290,7 +353,8 @@ const updates = new Updates({
   busy: () => busy || voice,
   beforeRestart: () => stop(),
   progress: (text) => {
-    tray?.setToolTip(text || (voice ? listeningTip() : "ProSkydive"));
+    if (tray && !tray.isDestroyed())
+      tray.setToolTip(text || (voice ? listeningTip() : "ProSkydive"));
     ui("updateProgress", text);
   },
 });
@@ -396,6 +460,7 @@ function position(height) {
   });
 }
 function show() {
+  if (!bar || bar.isDestroyed()) return;
   if (visibility) visibility.parked = false;
   if (!bar.isFocused()) previous = driver.active?.();
   bar.show();
@@ -403,7 +468,7 @@ function show() {
   ui("focus");
 }
 async function release() {
-  if (!bar.isFocused()) return;
+  if (!bar || bar.isDestroyed() || !bar.isFocused()) return;
   if (driver.hypr) {
     await driver.release();
     return;
@@ -577,11 +642,13 @@ async function media(kind, arg) {
   });
 }
 function mark(s) {
+  if (!overlay || overlay.isDestroyed()) return;
   if (!overlay.isVisible()) overlay.setBounds(primary().bounds);
   overlay.showInactive();
   overlay.webContents.send("mark", s);
   clearTimeout(clearMarks);
   clearMarks = setTimeout(() => {
+    if (!overlay || overlay.isDestroyed()) return;
     overlay.hide();
     overlay.webContents.send("clear");
   }, 7000);
@@ -653,9 +720,13 @@ async function openProgram(name) {
     return;
   }
   if (linux) return driver.launch(name);
-  const target = programs[name][mac ? 0 : 1];
-  if (mac) await promisify(execFile)("/usr/bin/open", ["-a", target]);
-  else if (name === "browser" || name === "chrome" || name === "edge") {
+  const entry = programs[name];
+  if (mac) {
+    if (!entry) throw Error("Unsupported app: " + name);
+    await promisify(execFile)("/usr/bin/open", ["-a", entry[0]]);
+    return;
+  }
+  if (name === "browser" || name === "chrome" || name === "edge") {
     const browserExe =
       name === "edge"
         ? resolveWindowsExe("msedge.exe") || resolveWindowsExe("chrome.exe")
@@ -665,16 +736,38 @@ async function openProgram(name) {
         await shell.openExternal("https://www.bing.com");
         return;
       }
-      throw Error("Could not find " + target);
+      throw Error("Could not find " + (entry ? entry[1] : name));
     }
-    const args = ["--start-maximized"];
-    if (name === "browser") args.push(target);
+    const existingCdp = await browserCdp.discoverEndpoint().catch(() => null);
+    const args = existingCdp
+      ? ["--start-maximized"]
+      : browserCdp.managedBrowserArgs(
+          9222,
+          path.join(app.getPath("userData"), "browser-profile"),
+        );
+    if (name === "browser" && entry) args.push(entry[1]);
     await spawnDetached(browserExe, args);
-  } else if (target.endsWith(".exe")) {
-    const resolved = resolveWindowsExe(target);
-    if (!resolved) throw Error("Could not find " + target);
-    await spawnDetached(resolved, []);
-  } else await shell.openExternal(target);
+    return;
+  }
+  if (entry) {
+    const target = entry[1];
+    if (target.endsWith(".exe")) {
+      const resolved = resolveWindowsExe(target);
+      if (resolved) {
+        await spawnDetached(resolved, []);
+        return;
+      }
+    } else {
+      await shell.openExternal(target);
+      return;
+    }
+  }
+  const launched = await winApps.launchInstalledApp(name, {
+    openPath: (p) => shell.openPath(p),
+  });
+  if (!launched.ok) {
+    throw Error(launched.error || "Could not open " + name);
+  }
 }
 async function act(steps, localOnly = false) {
   const token = epoch;
@@ -786,7 +879,7 @@ async function act(steps, localOnly = false) {
       "scroll",
     ].includes(a);
     let observed;
-    if (!["label", "line", "box", "open", "record"].includes(a))
+    if (!["label", "line", "box", "open", "navigate", "record"].includes(a))
       observed = await check();
     status(a.replaceAll("_", " ") + "…");
     if (["label", "box", "line"].includes(a)) {
@@ -829,6 +922,17 @@ async function act(steps, localOnly = false) {
     if (a === "click_element") {
       if (process.platform === "win32") {
         const currentFg = winWindow.foregroundWindow();
+        if (
+          isBrowserProcess(currentFg?.process) &&
+          currentFg?.hwnd &&
+          lastDomHwnd === currentFg.hwnd
+        ) {
+          const domRes = await browserCdp.clickDom(s.element);
+          if (domRes && domRes.ok) {
+            if (!localOnly) await delay(config.slow ? 250 : 55);
+            continue;
+          }
+        }
         const res = await uia.invoke({
           hwnd: currentFg?.hwnd,
           element: s.element,
@@ -860,6 +964,17 @@ async function act(steps, localOnly = false) {
     if (a === "set_text") {
       if (process.platform === "win32") {
         const currentFg = winWindow.foregroundWindow();
+        if (
+          isBrowserProcess(currentFg?.process) &&
+          currentFg?.hwnd &&
+          lastDomHwnd === currentFg.hwnd
+        ) {
+          const domRes = await browserCdp.typeDom(s.element, s.text, false);
+          if (domRes && domRes.ok) {
+            if (!localOnly) await delay(config.slow ? 250 : 55);
+            continue;
+          }
+        }
         const res = await uia.setValue({
           hwnd: currentFg?.hwnd,
           element: s.element,
@@ -929,6 +1044,14 @@ async function act(steps, localOnly = false) {
           await winWindow.waitForWindow(s.text, 2500);
         else await delay(220);
       }
+      continue;
+    }
+    if (a === "navigate") {
+      const nav = await browserCdp.navigate(s.text);
+      if (!nav || !nav.ok) {
+        await shell.openExternal(s.text);
+      }
+      if (!localOnly) await delay(config.slow ? 350 : 220);
       continue;
     }
     if (a === "wait") {
@@ -1015,16 +1138,21 @@ async function act(steps, localOnly = false) {
     warmupUia(foreground?.hwnd, foreground?.process);
     return result || "";
   }
-  let elementsText = "";
-  try {
-    const snap = await readUiaSnapshot(foreground);
-    if (snap)
-      elementsText = uia.formatElements(
-        uipiBlocked ? snap : { ...snap, elevated: false },
-        1400,
-      );
-  } catch {
-    elementsText = "";
+  let elementsText = await readBrowserDomText(foreground);
+  if (!elementsText) {
+    try {
+      const snap = await readUiaSnapshot(foreground);
+      if (snap) {
+        if (foreground?.hwnd && lastDomHwnd === foreground.hwnd)
+          lastDomHwnd = null;
+        elementsText = uia.formatElements(
+          uipiBlocked ? snap : { ...snap, elevated: false },
+          1400,
+        );
+      }
+    } catch {
+      elementsText = "";
+    }
   }
   warmupUia(foreground?.hwnd, foreground?.process);
   return formatActionResult({
@@ -1113,6 +1241,11 @@ function connect() {
     model: modelSettings(config)[mode],
     resolveProxy: (url) => session.defaultSession.resolveProxy(url),
     ...(mode === "custom" ? { baseUrl: config.customBaseUrl } : {}),
+    ...(mode === "gemini" || mode === "routerlive"
+      ? {
+          observe: () => buildObservation({ cachedOnly: true }),
+        }
+      : {}),
     ...(mode === "bailian"
       ? {
           region: resolveTtsConfig(config).region,
@@ -1128,30 +1261,7 @@ function connect() {
             return gui.run(goal, {
               frame: () => media("frame"),
               act,
-              observe: async () => {
-                if (process.platform !== "win32") return "";
-                const fg = winWindow.foregroundWindow();
-                let elementsText = "";
-                try {
-                  const snap = await readUiaSnapshot(fg);
-                  if (snap && snap.ok) {
-                    const uipiBlocked = Boolean(
-                      snap.elevated && isSelfElevated() === false,
-                    );
-                    elementsText = uia.formatElements(
-                      uipiBlocked ? snap : { ...snap, elevated: false },
-                      1400,
-                    );
-                  }
-                } catch {}
-                return formatActionResult({
-                  ok: true,
-                  steps: [],
-                  note: "Initial observation",
-                  foreground: fg,
-                  elementsText,
-                });
-              },
+              observe: () => buildObservation({ cachedOnly: false }),
               status,
               signal,
             });
@@ -1501,6 +1611,7 @@ else
       activeTimer.unref();
     }
     const toggle = () => {
+      if (!bar || bar.isDestroyed()) return;
       if (bar.isFocused()) {
         stop();
         bar.hide();
@@ -1560,6 +1671,8 @@ else
     }
   });
 app.on("before-quit", () => {
+  clearTimeout(clearMarks);
+  browserCdp.close();
   uia.close();
 });
 app.on("will-quit", () => {

@@ -26,6 +26,30 @@ const programs = {
   notepad: ["TextEdit", "notepad.exe"],
 };
 const appNames = [...Object.keys(programs), ...folders];
+const dangerousAppChars = /[;&|`$<>\\/\r\n]/;
+const blockedApps = new Set([
+  "cmd",
+  "cmd.exe",
+  "powershell",
+  "powershell.exe",
+  "pwsh",
+  "terminal",
+  "wt",
+  "wt.exe",
+  "windows terminal",
+  "bash",
+  "sh",
+  "wsl",
+  "regedit",
+  "diskpart",
+  "format",
+  "shutdown",
+  "taskkill",
+  "wscript",
+  "cscript",
+  "mshta",
+  "rundll32",
+]);
 
 const zhPrefix =
   /^(?:(?:能不能帮我|可不可以帮我|可以帮我|请帮我一下|请帮我|麻烦帮我|麻烦你|请你|帮我一下|帮我|帮忙|能帮我|能不能|可不可以|可以|麻烦|请|给我|我想要|我想|我要)\s*)+/u;
@@ -105,6 +129,7 @@ class LocalCommands {
 }
 const actions = [
   "open",
+  "navigate",
   "move",
   "click",
   "double_click",
@@ -157,8 +182,7 @@ const tool = {
             text: {
               type: "string",
               description:
-                "Literal typing, label, shortcut or app name: " +
-                appNames.join(", "),
+                "App name (any installed app), URL for navigate, literal text for type/set_text, or key chord for press.",
             },
             dy: {
               type: "integer",
@@ -203,7 +227,7 @@ const flatTool = {
       text: {
         type: "string",
         description:
-          "Literal typing, label, shortcut or app name: " + appNames.join(", "),
+          "App name (any installed app), URL for navigate, literal text for type/set_text, or key chord for press.",
       },
       dy: {
         type: "integer",
@@ -363,9 +387,12 @@ function normalizeStep(raw) {
     if (match) s.element = Number(match[1]);
   }
   if (s.action === "open" && typeof s.text === "string") {
-    const key = s.text.trim().toLowerCase();
-    s.text = appAliases[key] || key;
+    const trimmed = s.text.trim();
+    const key = trimmed.toLowerCase();
+    s.text = appAliases[key] || (appNames.includes(key) ? key : trimmed);
   }
+  if (s.action === "navigate" && typeof s.text === "string")
+    s.text = s.text.trim();
   if (
     [
       "focus_window",
@@ -408,10 +435,33 @@ function validate(steps) {
     if (!s || !actions.includes(s.action)) throw Error("Unsupported action");
     const { action: a, x, y, w, h } = s;
     if (
-      ["open", "type", "press", "label", "set_text"].includes(a) &&
+      ["type", "press", "label", "set_text"].includes(a) &&
       (typeof s.text !== "string" || !s.text || s.text.length > 5000)
     )
       throw Error("Invalid text");
+    if (a === "open") {
+      if (typeof s.text !== "string") throw Error("Unsupported app");
+      const app = s.text.trim();
+      if (!app || app.length > 80) throw Error("Invalid text");
+      if (dangerousAppChars.test(app) || blockedApps.has(app.toLowerCase()))
+        throw Error("Unsupported app");
+    }
+    if (a === "navigate") {
+      if (
+        typeof s.text !== "string" ||
+        s.text.length > 2048 ||
+        !/^https?:\/\//i.test(s.text)
+      )
+        throw Error("Invalid URL");
+      let url;
+      try {
+        url = new URL(s.text);
+      } catch {
+        throw Error("Invalid URL");
+      }
+      if (url.protocol !== "http:" && url.protocol !== "https:")
+        throw Error("Invalid URL");
+    }
     if (
       ["focus_window", "close_window"].includes(a) &&
       (typeof s.text !== "string" || !s.text.trim() || s.text.length > 5000)
@@ -428,8 +478,6 @@ function validate(steps) {
       (!Number.isInteger(s.element) || s.element < 1)
     )
       throw Error("Invalid element");
-    if (a === "open" && !appNames.includes(s.text))
-      throw Error("Unsupported app");
     if (a === "scroll" && (!Number.isInteger(s.dy) || Math.abs(s.dy) > 3000))
       throw Error("Invalid scroll amount");
     if (

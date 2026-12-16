@@ -84,6 +84,7 @@ class Gemini {
   constructor(key, callbacks, Socket = WebSocket) {
     Object.assign(this, callbacks);
     this.Socket = Socket;
+    this.observe = callbacks.observe;
     this.direct = this.provider === "gemini";
     if (!liveModels[this.provider]?.includes(this.model))
       throw Error("Choose a Gemini Live model in Settings.");
@@ -269,13 +270,23 @@ class Gemini {
     const turn = this.begin();
     await this.connect();
     if (this.turn !== turn) return;
+    let input = text;
+    if (typeof this.observe === "function") {
+      let context = "";
+      try {
+        context = await this.observe();
+      } catch {}
+      if (this.turn !== turn) return;
+      if (typeof context === "string" && context.trim())
+        input = `${text}\n\n[Current desktop context]\n${context.trim()}`;
+    }
     if (this.streaming && this.screen) this.screen.continuous = true;
     const data = await this.screen.update(this.direct, true);
     if (this.turn !== turn) return;
     if (!this.screen.previous?.startsWith(jpeg))
       throw Error("Gemini Live needs a JPEG screen frame.");
     this.expect(turn, text);
-    for (const message of this.wire.text(text, data)) this.send(message);
+    for (const message of this.wire.text(input, data)) this.send(message);
   }
   // Only constrain the next tool call. A transcript never triggers input by itself.
   expect(turn, raw) {
