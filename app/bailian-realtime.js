@@ -396,7 +396,10 @@ class BailianRealtime {
 
   sendImage(frame) {
     const data = jpegBase64(frame);
-    this.ensureAudioSent();
+    // 百炼要求每次 append image 前都要先 append audio
+    this.send("input_audio_buffer.append", {
+      audio: Buffer.alloc(320, 0).toString("base64"),
+    });
     this.pendingImage = true;
     this.send("input_image_buffer.append", { image: data });
   }
@@ -418,11 +421,16 @@ class BailianRealtime {
       throw Error("Missing Bailian Realtime screen frame.");
     await this.setTurnDetection(null, g);
     if (this.closed || g !== this.generation) return;
-    this.ensureAudioSent();
     if (frame) {
       const data = jpegBase64(frame);
+      // 百炼要求每次 append image 前都要先 append audio
+      this.send("input_audio_buffer.append", {
+        audio: Buffer.alloc(320, 0).toString("base64"),
+      });
       this.pendingImage = true;
       this.send("input_image_buffer.append", { image: data });
+    } else {
+      this.ensureAudioSent();
     }
     this.send("conversation.item.create", {
       item: {
